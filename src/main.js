@@ -406,7 +406,9 @@ ipcMain.handle('save-start', async (_e, name, autoReceive, remoteDeviceId = '') 
     let i = 1;
     while (fs.existsSync(chosen)) chosen = path.join(c.receiveFolder, base + ' (' + i++ + ')' + ext);
   } else {
-    const r = await dialog.showSaveDialog(win, { defaultPath: safe, buttonLabel: 'Salvar arquivo' });
+    await appendLog({ level: 'info', event: 'incoming-save-dialog-opened', details: { remoteDeviceId: String(remoteDeviceId || ''), name: safe } });
+    const r = await dialog.showSaveDialog({ defaultPath: safe, buttonLabel: 'Salvar arquivo', title: 'Receber arquivo no TransferLab' });
+    await appendLog({ level: 'info', event: 'incoming-save-dialog-closed', details: { remoteDeviceId: String(remoteDeviceId || ''), canceled: !!r.canceled } });
     if (r.canceled || !r.filePath) return null;
     chosen = r.filePath;
     if (fs.existsSync(chosen)) {
