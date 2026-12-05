@@ -39,15 +39,19 @@ async function readHistory() {
 async function writeHistory(items) {
   const file = historyFile();
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  const temp = file + '.tmp';
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
   await fs.promises.writeFile(temp, JSON.stringify(items.slice(-500), null, 2), 'utf8');
   await fs.promises.rename(temp, file);
 }
+let historyQueue = Promise.resolve();
+function queueHistoryMutation(task) {
+  const operation = historyQueue.then(task);
+  historyQueue = operation.catch(() => {});
+  return operation;
+}
 async function addHistory(entry) {
-  const items = await readHistory();
   const record = { id: crypto.randomUUID(), at: new Date().toISOString(), retries: 0, ...entry };
-  items.push(record);
-  await writeHistory(items);
+  await queueHistoryMutation(async () => { const items = await readHistory(); items.push(record); await writeHistory(items); });
   return record;
 }
 function compareVersions(a, b) {
@@ -195,7 +199,7 @@ ipcMain.handle('history-retry-file', async (_e, id) => {
   if (!stat.isFile()) throw new Error('O arquivo original não está mais disponível.');
   return { path: item.sourcePath, name: item.name, size: stat.size, mtimeMs: stat.mtimeMs };
 });
-ipcMain.handle('history-mark-retried', async (_e, id) => {
+ipcMain.handle('history-mark-retried', async (_e, id) => queueHistoryMutation(async () => {
   const items = await readHistory();
   const item = items.find(x => x.id === id);
   if (!item) return false;
@@ -204,7 +208,7 @@ ipcMain.handle('history-mark-retried', async (_e, id) => {
   item.status = 'retried';
   await writeHistory(items);
   return true;
-});
+}));
 ipcMain.handle('clear-app-data', async () => {
   const answer = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Apagar dados e reiniciar'], defaultId: 0, cancelId: 0, title: 'Instalação limpa', message: 'Apagar configurações, dispositivos confiáveis, histórico e logs?', detail: 'Os arquivos já recebidos nas pastas escolhidas não serão apagados. Esta ação não pode ser desfeita.' });
   if (answer.response !== 1) return { canceled: true };
