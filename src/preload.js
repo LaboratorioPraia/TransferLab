@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('transferAPI', {
   pickFiles: () => ipcRenderer.invoke('pick-files'),
   readChunk: (p, o, l, expected) => ipcRenderer.invoke('read-chunk', p, o, l, expected),
   hashFile: (p, expected) => ipcRenderer.invoke('hash-file', p, expected),
-  saveStart: (name, autoReceive) => ipcRenderer.invoke('save-start', name, autoReceive),
+  saveStart: (name, autoReceive, remoteDeviceId) => ipcRenderer.invoke('save-start', name, autoReceive, remoteDeviceId),
   saveChunk: (p, b, o) => ipcRenderer.invoke('save-chunk', p, b, o),
   saveFinish: (p, finalPath, size, hash) => ipcRenderer.invoke('save-finish', p, finalPath, size, hash),
   saveAbort: p => ipcRenderer.invoke('save-abort', p),
