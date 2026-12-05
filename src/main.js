@@ -241,10 +241,17 @@ ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVers
 });
 ipcMain.handle('install-update', async () => {
   if (!downloadedUpdatePath || !fs.existsSync(downloadedUpdatePath)) throw new Error('Baixe a atualização antes de instalar.');
-  const child = spawn(downloadedUpdatePath, [], { detached: true, stdio: 'ignore', windowsHide: false });
-  child.unref();
-  setTimeout(() => app.quit(), 500);
-  return true;
+  if (process.platform !== 'win32') throw new Error('A instalação automática está disponível somente no Windows.');
+  const installer = downloadedUpdatePath;
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const child = spawn(installer, [], { detached: true, stdio: 'ignore', windowsHide: false });
+    child.once('error', error => { if (!settled) { settled = true; reject(new Error('O Windows não conseguiu abrir o instalador: ' + error.message)); } });
+    child.once('spawn', () => { if (!settled) { settled = true; child.unref(); resolve(); } });
+  });
+  await appendLog({ level: 'info', event: 'update-installer-launched', details: { installer } });
+  setTimeout(() => app.quit(), 900);
+  return { ok: true };
 });
 ipcMain.handle('device-info', async () => { const c = await readConfig(); return { name: os.hostname(), id: c.deviceId, version: app.getVersion(), platform: process.platform, arch: process.arch }; });
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
