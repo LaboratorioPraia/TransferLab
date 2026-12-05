@@ -42,11 +42,14 @@ async function init(){
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
 function releaseConnection(connection,reason='Conexão encerrada.') {
+ if(conn!==connection)return;
  if(connectionAttemptTimer){clearTimeout(connectionAttemptTimer);connectionAttemptTimer=null;}
  if(handshakeTimer){clearTimeout(handshakeTimer);handshakeTimer=null;}
- if(conn===connection){conn=null;remoteDevice=null;remoteAuthenticated=false;window.transferConnection=null;setConnected(false);}
- if(incoming){const current=incoming;incoming=null;window.transferAPI.saveAbort(current.path).catch(()=>{});}
- rejectPending(reason);
+ const remoteId=remoteDevice?.id||connection?.peer||null;
+ if(incoming){const current=incoming;incoming=null;window.transferAPI.saveAbort(current.path).catch(()=>{});saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:remoteId,error:reason,technical:'O canal foi encerrado antes da confirmação final.'}).catch(()=>{});}
+ conn=null;remoteDevice=null;remoteAuthenticated=false;window.transferConnection=null;setConnected(false);
+ rejectPending();
+ log('warning','connection-session-released',{peer:remoteId,reason});
 }
 function attach(connection){
  conn=connection;remoteDevice=null;remoteAuthenticated=false;lastHelloAckDeviceId=null;window.transferConnection=connection;setConnected(false);
