@@ -412,6 +412,7 @@ ipcMain.handle('save-start', async (_e, name, autoReceive, remoteDeviceId = '') 
   } else {
     await appendLog({ level: 'info', event: 'incoming-save-dialog-opened', details: { remoteDeviceId: String(remoteDeviceId || ''), name: safe } });
     const preferredFolder = deviceFolder || c.receiveFolder;
+    if (preferredFolder) await fs.promises.mkdir(preferredFolder, { recursive: true });
     const preferredPath = preferredFolder ? path.join(preferredFolder, safe) : safe;
     const r = await dialog.showSaveDialog({ defaultPath: preferredPath, buttonLabel: 'Salvar arquivo', title: 'Receber arquivo no TransferLab' });
     await appendLog({ level: 'info', event: 'incoming-save-dialog-closed', details: { remoteDeviceId: String(remoteDeviceId || ''), canceled: !!r.canceled } });
