@@ -64,7 +64,7 @@ function attach(connection){
  const onOpen=()=>{if(opened)return;opened=true;clearTimeout(session.openTimer);session.handshakeTimer=setTimeout(()=>{if(!session.remoteDevice){log('error','remote-handshake-timeout',{peer:connection.peer,timeoutMs:20000});try{connection.close();}catch{}releaseConnection(connection,'O destino abriu o canal, mas não concluiu a identificação.');}},20000);sendHello(connection);};
  connection.on('open',onOpen);if(connection.open)setTimeout(onOpen,0);
  session.openTimer=setTimeout(()=>{if(!opened){log('error','connection-open-timeout',{peer:connection.peer,timeoutMs:30000});try{connection.close();}catch{}releaseConnection(connection,'Tempo limite ao abrir o canal.');}},30000);
- connection.on('data',data=>{session.queue=session.queue.then(()=>handleData(data,connection)).catch(async e=>{console.error(e);await log('error','receive-handler-failed',{peer:connection.peer,message:e.message,stack:e.stack});try{safeSend(connection,{type:'file-reject',id:session.incoming?.id||data?.id,reason:'receiver-error'});}catch{}if(session.incoming){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.session?.remoteDevice?.id||null,error:e.message,technical:e.stack||e.message});}toast('Erro no recebimento: '+e.message);});});
+ connection.on('data',data=>{session.queue=session.queue.then(()=>handleData(data,connection)).catch(async e=>{console.error(e);await log('error','receive-handler-failed',{peer:connection.peer,message:e.message,stack:e.stack});try{safeSend(connection,{type:'file-reject',id:session.incoming?.id||data?.id,reason:'receiver-error'});}catch{}if(session.incoming){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:e.message,technical:e.stack||e.message});}toast('Erro no recebimento: '+e.message);});});
  connection.on('close',()=>releaseConnection(connection,'A conexão foi encerrada.'));
  connection.on('error',error=>{log('error','data-connection-error',{message:error.message||String(error),peer:connection.peer});try{connection.close();}catch{}releaseConnection(connection,'Erro no canal de dados.');});
  return session;
@@ -115,7 +115,7 @@ async function sendFile(file,connection){
   safeSend(connection,{type:'file-end',protocol:4,id,sha256});
   if(!(await completed))throw new Error('O receptor não confirmou a gravação final; arquivo não será considerado enviado.');
   ui.bar.style.width='100%';ui.pct.textContent='100%';ui.meta.textContent=fmt(file.size)+' · Recebimento confirmado pelo destino';window.transferAPI.transferDialog({direction:'send',name:file.name,detail:fmt(file.size),percent:100,status:'Enviado e validado',done:true}).catch(()=>{});
-  await log('info','transfer-sent-confirmed',{name:file.name,size:file.size,remoteDeviceId:session?.remoteDevice?.id||null});
+  await log('info','transfer-sent-confirmed',{name:file.name,size:file.size,remoteDeviceId:session.remoteDevice?.id||null});
   await saveTransferHistory({direction:'send',status:'success',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:session?.remoteDevice?.id||null});
  }catch(error){
   if(connection?.open){try{safeSend(connection,{type:'file-abort',protocol:4,id,reason:String(error.message||error).slice(0,300)});}catch{}}
@@ -128,69 +128,70 @@ async function sendFile(file,connection){
  }
 }
 async function handleData(data,connection){
- if(!data||typeof data!=='object')return;
+ if(!data||typeof data!=='object')return;const session=sessionFor(connection);if(!session)return;
  if(data.type==='hello'){
   if(data.device&&typeof data.device.id==='string'){
-   remoteDevice={id:data.device.id,name:String(data.device.name||'Dispositivo'),version:data.device.version||null,protocol:data.protocol||null};
-   if(handshakeTimer){clearTimeout(handshakeTimer);handshakeTimer=null;}window.transferConnection=connection;$('remoteDeviceLabel').textContent=remoteDevice.name+' · '+remoteDevice.id;
-   $('trustCurrentBtn').disabled=false;
-   safeSend(connection,{type:'hello-ack',protocol:4,deviceId:deviceInfo.id});
-   const token=settings?.peerTokens?.[remoteDevice.id];if(token)safeSend(connection,{type:'auth',protocol:4,deviceId:deviceInfo.id,token});
-   renderFiles();setConnected(!!connection.open);log('info','remote-device-identified',{deviceId:remoteDevice.id,name:remoteDevice.name,protocol:data.protocol||null});
+   if(String(connection.peer)!==String(data.device.id)){log('warning','peer-identity-mismatch',{peer:connection.peer,reportedId:data.device.id});try{connection.close();}catch{}return;}
+   session.remoteDevice={id:data.device.id,name:String(settings?.deviceAliases?.[data.device.id]||data.device.name||'Dispositivo'),reportedName:String(data.device.name||'Dispositivo'),version:data.device.version||null,protocol:data.protocol||null};
+   clearTimeout(session.handshakeTimer);safeSend(connection,{type:'hello-ack',protocol:4,deviceId:deviceInfo.id});
+   const token=settings?.peerTokens?.[session.remoteDevice.id];if(token)safeSend(connection,{type:'auth',protocol:4,deviceId:deviceInfo.id,token});
+   if(!selectedSession||selectedSession===session)selectSession(session);else renderSessions();
+   log('info','remote-device-identified',{deviceId:session.remoteDevice.id,name:session.remoteDevice.name,protocol:data.protocol||null});
   }return;
  }
- if(data.type==='hello-ack'){lastHelloAckDeviceId=data.deviceId||null;window.transferLastHelloAckDeviceId=lastHelloAckDeviceId;log('info','remote-hello-ack',{deviceId:data.deviceId||null});return;}
+ if(data.type==='hello-ack'){session.lastHelloAckDeviceId=data.deviceId||null;window.transferLastHelloAckDeviceId=session.lastHelloAckDeviceId;log('info','remote-hello-ack',{deviceId:data.deviceId||null});return;}
  if(data.type==='auth'){
-  const trusted=(settings?.trustedDevices||[]).find(item=>item.id===remoteDevice?.id);
-  remoteAuthenticated=!!trusted?.token&&trusted.token===data.token&&data.deviceId===remoteDevice?.id;
-  await log(remoteAuthenticated?'info':'warning',remoteAuthenticated?'trusted-device-authenticated':'trusted-device-auth-failed',{deviceId:session?.remoteDevice?.id||null});
-  return;
+  const trusted=(settings?.trustedDevices||[]).find(item=>item.id===session.remoteDevice?.id);
+  session.authenticated=!!trusted?.token&&trusted.token===data.token&&data.deviceId===session.remoteDevice?.id;
+  if(selectedSession===session)remoteAuthenticated=session.authenticated;
+  await log(session.authenticated?'info':'warning',session.authenticated?'trusted-device-authenticated':'trusted-device-auth-failed',{deviceId:session.remoteDevice?.id||null});return;
  }
  if(data.type==='trust-grant'){
-  if(typeof data.receiverId==='string'&&typeof data.token==='string'){await window.transferAPI.storePeerToken(data.receiverId,data.token);settings=await window.transferAPI.getSettings();toast('Autorização segura salva para o destino.');}
-  return;
+  if(typeof data.receiverId==='string'&&typeof data.token==='string'){await window.transferAPI.storePeerToken(data.receiverId,data.token);settings=await window.transferAPI.getSettings();toast('Autorização segura salva para o destino.');}return;
  }
  if(data.type==='file-abort'){
-  if(incoming&&data.id===incoming.id){const current=incoming;incoming=null;await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Remetente interrompeu o envio';window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Envio cancelado pelo remetente',failed:true}).catch(()=>{});await log('warning','transfer-aborted-by-sender',{name:current.name,reason:data.reason||'unknown'});await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session?.remoteDevice?.id||null,error:'O remetente interrompeu a transferência.',technical:String(data.reason||'unknown')});}
+  if(session.incoming&&data.id===session.incoming.id){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Remetente interrompeu o envio';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'O remetente interrompeu a transferência.',technical:String(data.reason||'unknown')});}
   return;
  }
  if(data.type==='file-start'){
-  if(incoming){safeSend(connection,{type:'file-reject',id:data.id,reason:'busy'});return;}
-  if(typeof data.id!=='string'||typeof data.name!=='string'||!Number.isSafeInteger(data.size)||data.size<0||data.size>Number.MAX_SAFE_INTEGER){safeSend(connection,{type:'file-reject',id:data.id,reason:'invalid-metadata'});return;}
-  const trusted=!!remoteAuthenticated&&(settings?.trustedDevices||[]).some(item=>item.id===remoteDevice?.id);
-  const target=await window.transferAPI.saveStart(data.name,trusted);
-  if(!target){safeSend(connection,{type:'file-reject',id:data.id,reason:'cancelled'});toast('Recebimento cancelado.');return;}
-  incoming={id:data.id,name:data.name,size:data.size,path:target.path,finalPath:target.finalPath,received:0,ui:row(data.name,data.size,'receive')};
-  window.transferAPI.transferDialog({direction:'receive',name:data.name,detail:fmt(data.size),percent:0,status:'Recebendo arquivo'}).catch(()=>{});
-  safeSend(connection,{type:'file-accept',id:data.id});await log('info','transfer-accepted',{name:data.name,size:data.size,autoReceive:trusted});return;
+  if(session.incoming){safeSend(connection,{type:'file-reject',id:data.id,reason:'busy'});return;}
+  if(typeof data.id!=='string'||typeof data.name!=='string'||!Number.isSafeInteger(data.size)||data.size<0){safeSend(connection,{type:'file-reject',id:data.id,reason:'invalid-metadata'});return;}
+  const trusted=!!session.authenticated&&(settings?.trustedDevices||[]).some(item=>item.id===session.remoteDevice?.id);
+  const target=await window.transferAPI.saveStart(data.name,trusted,session.remoteDevice?.id||'');
+  if(!target){safeSend(connection,{type:'file-reject',id:data.id,reason:'cancelled'});toast('Recebimento cancelado para '+(session.remoteDevice?.name||'dispositivo')+'.');return;}
+  session.incoming={id:data.id,name:data.name,size:data.size,path:target.path,finalPath:target.finalPath,received:0,ui:row(data.name,data.size,'receive')};
+  window.transferAPI.transferDialog({direction:'receive',name:data.name,detail:fmt(data.size)+' · '+(session.remoteDevice?.name||'Dispositivo'),percent:0,status:'Recebendo arquivo'}).catch(()=>{});
+  safeSend(connection,{type:'file-accept',id:data.id});await log('info','transfer-accepted',{peer:session.remoteDevice?.id,name:data.name,size:data.size,autoReceive:trusted});return;
  }
  if(data.type==='file-accept'){resolvePending(pendingAccept,data.id,true);return;}
  if(data.type==='file-reject'){
   expectedSizes.delete(data.id);resolvePending(pendingAccept,data.id,false);resolvePending(pendingComplete,data.id,false);
   for(const [key] of pendingChunk)if(key.startsWith(data.id+':'))resolvePending(pendingChunk,key,false);
-  rejectionReasons.set(data.id,String(data.reason||'unknown'));await log('warning','remote-rejected-transfer',{id:data.id,reason:data.reason||'unknown'});return;
+  rejectionReasons.set(data.id,String(data.reason||'unknown'));await log('warning','remote-rejected-transfer',{peer:session.remoteDevice?.id,id:data.id,reason:data.reason||'unknown'});return;
  }
  if(data.type==='file-chunk'){
-  if(!incoming||data.id!==incoming.id||typeof data.data!=='string'){safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:false});return;}
+  const current=session.incoming;
+  if(!current||data.id!==current.id||typeof data.data!=='string'){safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:false});return;}
   const buffer=decodeBase64(data.data);
-  if(data.offset!==incoming.received||incoming.received+buffer.byteLength>incoming.size){safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:false});throw new Error('Bloco fora de ordem ou tamanho inválido.');}
-  await window.transferAPI.saveChunk(incoming.path,buffer,data.offset);incoming.received+=buffer.byteLength;
-  const pct=incoming.size?Math.floor(incoming.received/incoming.size*100):100;incoming.ui.bar.style.width=pct+'%';incoming.ui.pct.textContent=pct+'%';incoming.ui.meta.textContent=fmt(incoming.size)+' · Gravado no disco';window.transferAPI.transferDialog({direction:'receive',name:incoming.name,detail:fmt(incoming.size),percent:pct,status:'Recebendo e gravando'}).catch(()=>{});
-  safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:true,received:incoming.received});return;
+  if(data.offset!==current.received||current.received+buffer.byteLength>current.size){safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:false});throw new Error('Bloco fora de ordem ou tamanho inválido.');}
+  await window.transferAPI.saveChunk(current.path,buffer,data.offset);current.received+=buffer.byteLength;
+  const pct=current.size?Math.floor(current.received/current.size*100):100;current.ui.bar.style.width=pct+'%';current.ui.pct.textContent=pct+'%';current.ui.meta.textContent=fmt(current.size)+' · '+(session.remoteDevice?.name||'Dispositivo')+' · Gravado no disco';
+  window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(current.size)+' · '+(session.remoteDevice?.name||'Dispositivo'),percent:pct,status:'Recebendo e gravando'}).catch(()=>{});
+  safeSend(connection,{type:'file-chunk-ack',id:data.id,offset:data.offset,ok:true,received:current.received});return;
  }
  if(data.type==='file-chunk-ack'){resolvePending(pendingChunk,data.id+':'+data.offset,!!data.ok);return;}
  if(data.type==='file-end'){
-  if(!incoming||data.id!==incoming.id)return;const current=incoming;
-  if(current.received!==current.size){safeSend(connection,{type:'file-reject',id:current.id,reason:'size-mismatch'});await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Falha';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,error:'size-mismatch',technical:'O tamanho recebido não corresponde ao tamanho anunciado pelo remetente.'});incoming=null;return;}
+  const current=session.incoming;if(!current||data.id!==current.id)return;
+  if(current.received!==current.size){safeSend(connection,{type:'file-reject',id:current.id,reason:'size-mismatch'});await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Falha';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'size-mismatch',technical:'O tamanho recebido não corresponde ao tamanho anunciado pelo remetente.'});session.incoming=null;return;}
   const result=await window.transferAPI.saveFinish(current.path,current.finalPath,current.size,data.sha256);
-  if(result.ok&&result.size===current.size){current.ui.bar.style.width='100%';current.ui.pct.textContent='100%';current.ui.meta.textContent=fmt(result.size)+' · Recebido e validado (SHA-256)';window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(result.size),percent:100,status:'Recebido e validado',done:true}).catch(()=>{});safeSend(connection,{type:'file-complete',id:current.id,size:result.size});toast('Arquivo recebido e confirmado: '+current.name);await window.transferAPI.diagnosticLog({level:'info',event:'transfer-received-confirmed',details:{name:current.name,size:result.size,path:result.path}});await saveTransferHistory({direction:'receive',status:'success',name:current.name,size:result.size,remoteDeviceId:session?.remoteDevice?.id||null});}
-  else{await window.transferAPI.saveAbort(current.path);safeSend(connection,{type:'file-reject',id:current.id,reason:result.reason||'write-failed'});current.ui.pct.textContent='Falha';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,error:result.reason||'write-failed',technical:'Falha ao validar o arquivo recebido.'});window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Falha na validação do arquivo',failed:true}).catch(()=>{});}
-  incoming=null;return;
+  if(result.ok&&result.size===current.size){current.ui.bar.style.width='100%';current.ui.pct.textContent='100%';current.ui.meta.textContent=fmt(result.size)+' · Recebido de '+(session.remoteDevice?.name||'dispositivo')+' · SHA-256 validado';window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(result.size),percent:100,status:'Recebido e validado',done:true}).catch(()=>{});safeSend(connection,{type:'file-complete',id:current.id,size:result.size});toast('Arquivo recebido de '+(session.remoteDevice?.name||'dispositivo')+': '+current.name);await log('info','transfer-received-confirmed',{name:current.name,size:result.size,path:result.path,remoteDeviceId:session.remoteDevice?.id||null});await saveTransferHistory({direction:'receive',status:'success',name:current.name,size:result.size,remoteDeviceId:session.remoteDevice?.id||null});}
+  else{await window.transferAPI.saveAbort(current.path);safeSend(connection,{type:'file-reject',id:current.id,reason:result.reason||'write-failed'});current.ui.pct.textContent='Falha';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:result.reason||'write-failed',technical:'Falha ao validar o arquivo recebido.'});window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Falha na validação do arquivo',failed:true}).catch(()=>{});}
+  session.incoming=null;return;
  }
  if(data.type==='file-complete'){const expected=expectedSizes.get(data.id);expectedSizes.delete(data.id);resolvePending(pendingComplete,data.id,Number(data.size)===expected);return;}
 }
 async function waitForRemote(targetId,timeout=45000){
- const started=Date.now();while(Date.now()-started<timeout){if(conn?.open&&remoteDevice?.id===targetId)return true;if(conn&&(conn.open||conn.opening)&&remoteDevice&&remoteDevice.id!==targetId)throw new Error('Outro dispositivo está conectado.');await new Promise(resolve=>setTimeout(resolve,250));}throw new Error('O destino não concluiu a identificação dentro do prazo.');
+ const started=Date.now();while(Date.now()-started<timeout){const session=sessions.get(String(targetId));if(session?.connection?.open&&session.remoteDevice?.id===targetId)return session;await new Promise(resolve=>setTimeout(resolve,250));}throw new Error('O destino não concluiu a identificação dentro do prazo.');
 }
 function explainTransferError(message) {
  const value=String(message||'Falha desconhecida');
