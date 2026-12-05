@@ -2,6 +2,17 @@ name: Build TransferLab 0.3.0 universal Windows installer
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar a Release oficial após a compilação e os testes'
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: 'Tag da versão a publicar'
+        required: false
+        default: 'v0.3.0'
+        type: string
   pull_request:
     branches:
       - main
@@ -107,7 +118,7 @@ jobs:
 
   publish-release:
     name: Publish versioned release with checksums
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     needs: universal-installer
     runs-on: windows-latest
     steps:
@@ -130,7 +141,9 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: TransferLab ${{ github.ref_name }}
+          name: TransferLab ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: |
             TransferLab-Setup-0.3.0.exe
