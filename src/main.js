@@ -62,6 +62,7 @@ function compareVersions(a, b) {
 }
 function requestBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
+    try { if (new URL(url).protocol !== 'https:') return reject(new Error('A atualização exige uma conexão HTTPS.')); } catch { return reject(new Error('Endereço de atualização inválido.')); }
     if (redirects > 5) return reject(new Error('Muitos redirecionamentos ao baixar a atualização.'));
     https.get(url, { headers: { 'User-Agent': 'TransferLab-Updater', 'Accept': 'application/vnd.github+json' } }, response => {
       if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
@@ -211,7 +212,7 @@ ipcMain.handle('clear-app-data', async () => {
 ipcMain.handle('check-for-updates', async () => {
   try {
     const release = await getLatestRelease();
-    return { ...release, available: !!release.assetUrl && compareVersions(release.version, app.getVersion()) > 0, currentVersion: app.getVersion() };
+    return { ...release, available: !!release.assetUrl && !!release.checksumUrl && compareVersions(release.version, app.getVersion()) > 0, currentVersion: app.getVersion() };
   } catch (error) {
     await appendLog({ level: 'warning', event: 'update-check-failed', details: { message: error.message } });
     return { available: false, error: error.message, currentVersion: app.getVersion() };
@@ -223,7 +224,8 @@ ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVers
   const tempPath = path.join(app.getPath('temp'), expectedName);
   const buffer = await requestBuffer(assetUrl);
   if (buffer.length < 1024 * 1024 || buffer.subarray(0, 2).toString('ascii') !== 'MZ') throw new Error('O instalador baixado é inválido ou está incompleto.');
-  if (checksumUrl) {
+  if (!checksumUrl) throw new Error('A atualização foi recusada porque não possui manifesto SHA-256.');
+  {
     if (!checksumUrl.startsWith('https://github.com/')) throw new Error('Endereço de checksum inválido.');
     const sums = (await requestBuffer(checksumUrl)).toString('utf8');
     const line = sums.split(/\r?\n/).find(value => value.trim().endsWith(expectedName));
@@ -327,7 +329,7 @@ ipcMain.handle('start-folder-watch', async () => {
     try {
       const entries = await fs.promises.readdir(c.monitorFolder, { withFileTypes: true });
       for (const entry of entries) {
-        if (!entry.isFile() || entry.name.startsWith('.') || entry.name.startsWith('~') || /\\.(part|tmp|temp|crdownload|download|partial)$/i.test(entry.name)) continue;
+        if (!entry.isFile() || entry.name.startsWith('.') || entry.name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(entry.name)) continue;
         const full = path.join(c.monitorFolder, entry.name);
         if (!watchPending.has(full)) {
           const stat = await fs.promises.stat(full);
