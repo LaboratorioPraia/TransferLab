@@ -1,39 +1,53 @@
-# TransferLab 0.1.3 — versão de validação
+# TransferLab 0.3.0 — sessões simultâneas entre dispositivos
 
-Aplicativo Windows para transferência de arquivos entre PCs por PeerJS/WebRTC DataChannel.
+Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
 
-## Alterações desta versão
-- UUID permanente mostrado localmente antes da conexão com o servidor de sinalização.
-- Estados separados para identificação local, sinalização e canal de dados.
-- Handshake bilateral de identificação; o aplicativo não presume que a conexão está pronta apenas porque o PeerJS abriu.
-- Blocos menores (16 KiB), com confirmação do receptor somente depois da gravação no disco.
-- O remetente só mostra 100% após confirmação de gravação final pelo destino.
-- Erros de conexão, sinalização, autenticação e transferência registrados no log técnico.
-- Autorização de dispositivo confiável e recebimento automático na pasta padrão.
-- Monitoramento aguarda 30 verificações consecutivas de tamanho estável (30 segundos), testa leitura e confirma que o arquivo não mudou durante a verificação.
-- Ignora arquivos temporários comuns (.part, .tmp, .temp, .crdownload, .download).
-- Diagnóstico exportável com UUID, estado PeerJS, DataChannel, ICE quando exposto pela biblioteca, configuração local e logs recentes.
+## Novidades 0.3.0
+- Conexões simultâneas com vários computadores, sem rejeitar uma conexão apenas porque outra já está ativa.
+- Estado, identificação, autenticação, fila de mensagens, confirmação de blocos e recebimento isolados por dispositivo.
+- Seleção do computador de destino na aba **Dispositivos**; cada computador pode receber um nome local personalizado.
+- Pasta de recebimento exclusiva por computador, com retorno à pasta padrão compartilhada quando desejado.
+- A pasta exclusiva também é usada como destino sugerido quando o recebimento requer confirmação manual.
+- Diálogos de progresso separados por transferência, mostrando envios e recebimentos de forma independente.
+- Diálogos de progresso minimizáveis e sem permanecer fixados sobre todas as janelas.
+- Diálogo de escolha do local de recebimento independente da janela principal, evitando que uma janela oculta impeça a confirmação do início do arquivo.
+- Logs explícitos de abertura e fechamento do diálogo de recebimento para facilitar o diagnóstico.
 
-## Configuração de recebimento automático
-1. Instale e abra o TransferLab nos dois computadores.
-2. No computador que receberá, escolha a pasta padrão em Configurações.
-3. Conecte o computador remetente ao UUID permanente exibido no receptor.
-4. No computador receptor, abra Dispositivos e clique em “Confiar neste dispositivo” para autorizar o remetente.
-5. No computador remetente, escolha a pasta monitorada, informe o UUID permanente do receptor e salve.
+## Estabilidade e integridade
+- Protocolo PeerJS v4, transferência em blocos confirmados e validação SHA-256 antes de publicar o arquivo final.
+- Histórico persistente, reenvio manual e monitoramento contínuo de pastas.
+- Configurações e dispositivos confiáveis preservados entre atualizações.
+- Os dados de sessão são isolados por conexão: uma sessão não substitui nem limpa o estado de outra.
 
-A autorização deve ser feita no computador que receberá, pois é ele que decide quais remetentes podem gravar automaticamente.
-
-## Monitoramento de pasta
-O monitoramento aguarda 30 segundos consecutivos sem alteração do tamanho, tenta abrir o arquivo para leitura e confere novamente tamanho e data de modificação. Arquivos que não estabilizarem em até 5 minutos não serão enviados. Arquivos temporários comuns são ignorados. Isso reduz o risco de enviar arquivos ainda em gravação, mas nenhum teste genérico consegue garantir que um programa não fará uma nova gravação depois de uma pausa longa; para fluxos críticos, configure o programa gerador para gravar primeiro com extensão temporária e renomear para a extensão final somente quando concluir.
-
-## Diagnóstico
-Em Configurações, clique em “Executar autodiagnóstico” e depois em “Exportar relatório JSON”. O relatório inclui verificações locais, sessão PeerJS, DataChannel, estado ICE quando disponível e logs recentes. O UUID permanente é preservado mesmo se o servidor de sinalização estiver fora do ar.
+## Pastas de recebimento
+- **Pasta padrão:** definida em Configurações e usada para todos os computadores sem uma pasta exclusiva.
+- **Pasta exclusiva:** na aba Dispositivos, escolha uma pasta para aquele computador.
+- **Usar pasta padrão:** remove a preferência exclusiva e volta a usar a pasta global.
+- Arquivos de dispositivos confiáveis podem ser recebidos automaticamente; dispositivos não confiáveis continuam exigindo confirmação do local de salvamento.
 
 ## Limitações de rede
-O servidor público PeerJS é usado para sinalização; os arquivos trafegam diretamente pelo WebRTC. STUN auxilia a descoberta de rotas, mas não substitui TURN. Redes com NAT simétrico, firewall corporativo ou bloqueio UDP podem impedir a conexão direta. Esta versão não inclui servidor TURN próprio nem retransmissão de arquivos. Nesses cenários, o diagnóstico deverá indicar falha de canal/ICE; não será correto afirmar que a transferência funciona em toda e qualquer rede.
+A sinalização usa o servidor público PeerJS e os arquivos trafegam diretamente pelo WebRTC. STUN auxilia a descoberta de rotas, mas não substitui TURN. Redes com NAT simétrico, firewall corporativo ou bloqueio UDP podem impedir uma conexão direta. Esta versão ainda não inclui servidor TURN próprio nem retransmissão de arquivos; portanto, não é correto prometer conexão em toda rede.
+
+## Arquitetura x86/x64
+- Windows x64: Electron 35.1.5.
+- Windows x86: Electron 22.3.27, runtime legado sem o mesmo nível de atualizações de segurança. Recomendamos Windows 64 bits sempre que possível.
+- O instalador universal detecta a arquitetura e executa o pacote correspondente.
+
+## Homologação necessária
+1. Instalar e atualizar sobre a versão anterior em Windows x64.
+2. Conectar pelo menos três computadores simultaneamente.
+3. Enviar arquivos de A para B e de A para C ao mesmo tempo.
+4. Receber simultaneamente de B e C no mesmo computador.
+5. Desconectar um computador durante uma transferência e confirmar que as outras sessões continuam.
+6. Testar pasta exclusiva, pasta padrão e recebimento manual.
+7. Minimizar e restaurar vários diálogos de progresso.
+8. Validar hash SHA-256 e histórico após reiniciar.
+9. Testar o instalador universal em Windows 32 bits físico ou virtual.
+
+A compilação bem-sucedida não substitui os testes reais entre computadores e redes distintas.
 
 ## Desenvolvimento
-Requer Node.js 22.
+Requer Node.js 22 no ambiente de desenvolvimento.
 
 ```bash
 npm install
