@@ -1,4 +1,4 @@
-# TransferLab 0.2.0 — atualização de interface e execução contínua
+# TransferLab 0.2.2 — estabilidade de conexão e atualizador
 
 Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
 
@@ -57,3 +57,15 @@ npm install
 npm start
 npm run dist
 ```
+
+
+## Correções de estabilidade 0.2.2
+- Sessões PeerJS que não abrem em 30 segundos são encerradas e liberadas; conexões que abrem mas não identificam o destino em 20 segundos também são encerradas.
+- Erros e encerramentos do DataChannel limpam a sessão local e liberam novas tentativas, evitando o bloqueio permanente por conexão antiga.
+- Após queda de sinalização, o aplicativo tenta registrar novamente o identificador permanente; canais já abertos não são encerrados apenas porque a sinalização caiu.
+- Reenvio pelo histórico tenta restabelecer a conexão com o dispositivo original salvo no registro.
+- Teste de conexão verifica a abertura do DataChannel e a confirmação de retorno do dispositivo configurado, sem transferir arquivos.
+- O monitoramento periódico ignora corretamente extensões temporárias comuns e continua sendo a rede de segurança quando eventos do sistema de arquivos são perdidos.
+- O atualizador exige instalador universal e manifesto SHA-256; não instala um pacote sem checksum válido.
+
+O teste de conexão confirma a comunicação PeerJS/WebRTC naquele momento. Ele não garante que todas as redes permitam conexão direta: sem TURN, algumas combinações de NAT e firewall continuam podendo bloquear o tráfego P2P.
