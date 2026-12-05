@@ -160,7 +160,7 @@ async function handleData(data,connection){
   const target=await window.transferAPI.saveStart(data.name,trusted,session.remoteDevice?.id||'');
   if(!target){safeSend(connection,{type:'file-reject',id:data.id,reason:'cancelled'});toast('Recebimento cancelado para '+(session.remoteDevice?.name||'dispositivo')+'.');return;}
   session.incoming={id:data.id,name:data.name,size:data.size,path:target.path,finalPath:target.finalPath,received:0,ui:row(data.name,data.size,'receive')};
-  window.transferAPI.transferDialog({direction:'receive',name:data.name,detail:fmt(data.size)+' · '+(session.remoteDevice?.name||'Dispositivo'),percent:0,status:'Recebendo arquivo'}).catch(()=>{});
+  window.transferAPI.transferDialog({transferId:data.id,direction:'receive',name:data.name,detail:fmt(data.size)+' · '+(session.remoteDevice?.name||'Dispositivo'),percent:0,status:'Recebendo arquivo'}).catch(()=>{});
   safeSend(connection,{type:'file-accept',id:data.id});await log('info','transfer-accepted',{peer:session.remoteDevice?.id,name:data.name,size:data.size,autoReceive:trusted});return;
  }
  if(data.type==='file-accept'){resolvePending(pendingAccept,data.id,true);return;}
