@@ -1,53 +1,50 @@
-# TransferLab 0.2.2 — estabilidade de conexão e atualizador
+# TransferLab 0.3.0 — sessões simultâneas entre dispositivos
 
 Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
 
-## Principais melhorias
-- Nova interface clean/neumórfica, com fundo claro, cartões arredondados, sombras suaves e destaque azul.
-- Janela principal sem moldura e sem barra de menu superior.
-- Fechar/ocultar a janela mantém o aplicativo na bandeja do Windows; o menu da bandeja permite reabrir ou sair completamente.
-- Inicialização automática habilitada por padrão em instalações novas. A opção continua configurável em Configurações.
-- Instância única para evitar conflitos com o identificador permanente do dispositivo.
-- Monitoramento de pasta ativo enquanto o aplicativo está em execução, com eventos do sistema de arquivos e varredura periódica para recuperar eventos perdidos.
-- Arquivos existentes são registrados como linha de base ao iniciar o monitoramento; não são reenviados só porque o aplicativo reiniciou. Arquivos novos ou modificados entram no fluxo de estabilidade.
-- Arquivos monitorados precisam manter tamanho e data de modificação estáveis por aproximadamente 30 segundos antes de serem liberados.
-- Verificação SHA-256 do arquivo de origem e do arquivo recebido antes da confirmação final. O destino não publica o arquivo final se o tamanho ou hash não corresponder.
-- Diálogo independente, centralizado e visualmente consistente para envio e recebimento, com progresso em tempo real.
-- O preload agora encaminha os metadados esperados ao processo principal em cada leitura de bloco, mantendo a validação de tamanho e modificação.
+## Novidades 0.3.0
+- Conexões simultâneas com vários computadores, sem rejeitar uma conexão apenas porque outra já está ativa.
+- Estado, identificação, autenticação, fila de mensagens, confirmação de blocos e recebimento isolados por dispositivo.
+- Seleção do computador de destino na aba **Dispositivos**; cada computador pode receber um nome local personalizado.
+- Pasta de recebimento exclusiva por computador, com retorno à pasta padrão compartilhada quando desejado.
+- A pasta exclusiva também é usada como destino sugerido quando o recebimento requer confirmação manual.
+- Diálogos de progresso separados por transferência, mostrando envios e recebimentos de forma independente.
+- Diálogos de progresso minimizáveis e sem permanecer fixados sobre todas as janelas.
+- Diálogo de escolha do local de recebimento independente da janela principal, evitando que uma janela oculta impeça a confirmação do início do arquivo.
+- Logs explícitos de abertura e fechamento do diálogo de recebimento para facilitar o diagnóstico.
 
-## Instalador universal
-O workflow compila dois pacotes:
-- Windows x64: Electron 35.
-- Windows x86 (32 bits): Electron 22.3.27, última linha do Electron com suporte à arquitetura ia32.
+## Estabilidade e integridade
+- Protocolo PeerJS v4, transferência em blocos confirmados e validação SHA-256 antes de publicar o arquivo final.
+- Histórico persistente, reenvio manual e monitoramento contínuo de pastas.
+- Configurações e dispositivos confiáveis preservados entre atualizações.
+- Os dados de sessão são isolados por conexão: uma sessão não substitui nem limpa o estado de outra.
 
-Um pequeno instalador NSIS detecta a arquitetura do Windows e abre o instalador correspondente. O usuário recebe um único arquivo `TransferLab-Setup-0.2.0.exe`.
+## Pastas de recebimento
+- **Pasta padrão:** definida em Configurações e usada para todos os computadores sem uma pasta exclusiva.
+- **Pasta exclusiva:** na aba Dispositivos, escolha uma pasta para aquele computador.
+- **Usar pasta padrão:** remove a preferência exclusiva e volta a usar a pasta global.
+- Arquivos de dispositivos confiáveis podem ser recebidos automaticamente; dispositivos não confiáveis continuam exigindo confirmação do local de salvamento.
 
-**Observação importante sobre 32 bits:** o pacote x86 precisa usar Electron 22, uma versão antiga e sem suporte de segurança upstream. Ele é necessário para compatibilidade com sistemas Windows 32 bits, mas não oferece o mesmo nível de atualizações de segurança do pacote x64 baseado em Electron 35. Para uso conectado à internet, recomendamos Windows 64 bits sempre que o hardware permitir. O build x86 precisa passar pela compilação e por testes em um Windows 32 bits real antes de ser considerado homologado.
+## Limitações de rede
+A sinalização usa o servidor público PeerJS e os arquivos trafegam diretamente pelo WebRTC. STUN auxilia a descoberta de rotas, mas não substitui TURN. Redes com NAT simétrico, firewall corporativo ou bloqueio UDP podem impedir uma conexão direta. Esta versão ainda não inclui servidor TURN próprio nem retransmissão de arquivos; portanto, não é correto prometer conexão em toda rede.
 
-## Segundo plano e monitoramento
-- Fechar a janela principal apenas a oculta; o aplicativo continua ativo na bandeja.
-- Para encerrar completamente, use o menu da bandeja e escolha “Sair completamente”.
-- A inicialização automática é registrada nas configurações de login do Windows.
-- O monitoramento permanece ativo enquanto o processo do TransferLab estiver rodando. Ele não pode monitorar com o computador desligado, em suspensão profunda ou após o usuário encerrar o processo.
+## Arquitetura x86/x64
+- Windows x64: Electron 35.1.5.
+- Windows x86: Electron 22.3.27, runtime legado sem o mesmo nível de atualizações de segurança. Recomendamos Windows 64 bits sempre que possível.
+- O instalador universal detecta a arquitetura e executa o pacote correspondente.
 
-## Proteção contra arquivos ainda em construção
-O monitoramento aguarda 30 segundos consecutivos sem alteração de tamanho ou data de modificação, verifica se o arquivo pode ser lido e depois calcula SHA-256. O remetente transmite o hash; o receptor calcula novamente antes de renomear o arquivo temporário para o nome final. Se os valores divergirem, o arquivo parcial é descartado e o remetente não recebe confirmação.
+## Homologação necessária
+1. Instalar e atualizar sobre a versão anterior em Windows x64.
+2. Conectar pelo menos três computadores simultaneamente.
+3. Enviar arquivos de A para B e de A para C ao mesmo tempo.
+4. Receber simultaneamente de B e C no mesmo computador.
+5. Desconectar um computador durante uma transferência e confirmar que as outras sessões continuam.
+6. Testar pasta exclusiva, pasta padrão e recebimento manual.
+7. Minimizar e restaurar vários diálogos de progresso.
+8. Validar hash SHA-256 e histórico após reiniciar.
+9. Testar o instalador universal em Windows 32 bits físico ou virtual.
 
-Nenhum tempo fixo de estabilidade garante que um programa não volte a escrever depois de uma pausa longa. Para fluxos críticos, configure o programa gerador para salvar com extensão temporária e renomear para a extensão final somente após concluir. A validação SHA-256 protege a integridade dos bytes recebidos, mas não determina se o programa de origem já concluiu logicamente o documento.
-
-## Testes necessários antes de uso geral
-1. Instalar em Windows 64 bits e confirmar a inicialização automática.
-2. Fechar a janela e verificar que o ícone permanece na bandeja.
-3. Reiniciar o Windows e confirmar que o TransferLab inicia oculto.
-4. Testar envio manual de arquivo pequeno e arquivo grande entre dois computadores.
-5. Testar pasta monitorada com arquivo sendo gravado lentamente, incluindo pausa de gravação superior a 30 segundos.
-6. Confirmar que o receptor só publica arquivos com SHA-256 correspondente.
-7. Testar o instalador universal em uma máquina Windows 32 bits física ou virtual.
-
-A compilação bem-sucedida não substitui os testes de transferência entre dois computadores e o teste de instalação em Windows 32 bits.
-
-## Rede
-A sinalização usa o servidor público PeerJS (0.peerjs.com) e os arquivos trafegam diretamente pelo WebRTC. STUN auxilia a descoberta de rotas, mas não substitui TURN. Redes com NAT simétrico, firewall corporativo ou bloqueio UDP podem impedir uma conexão direta. Esta versão ainda não inclui servidor TURN próprio nem retransmissão de arquivos; portanto, não é correto prometer conexão em toda rede.
+A compilação bem-sucedida não substitui os testes reais entre computadores e redes distintas.
 
 ## Desenvolvimento
 Requer Node.js 22 no ambiente de desenvolvimento.
@@ -57,15 +54,3 @@ npm install
 npm start
 npm run dist
 ```
-
-
-## Correções de estabilidade 0.2.2
-- Sessões PeerJS que não abrem em 30 segundos são encerradas e liberadas; conexões que abrem mas não identificam o destino em 20 segundos também são encerradas.
-- Erros e encerramentos do DataChannel limpam a sessão local e liberam novas tentativas, evitando o bloqueio permanente por conexão antiga.
-- Após queda de sinalização, o aplicativo tenta registrar novamente o identificador permanente; canais já abertos não são encerrados apenas porque a sinalização caiu.
-- Reenvio pelo histórico tenta restabelecer a conexão com o dispositivo original salvo no registro.
-- Teste de conexão verifica a abertura do DataChannel e a confirmação de retorno do dispositivo configurado, sem transferir arquivos.
-- O monitoramento periódico ignora corretamente extensões temporárias comuns e continua sendo a rede de segurança quando eventos do sistema de arquivos são perdidos.
-- O atualizador exige instalador universal e manifesto SHA-256; não instala um pacote sem checksum válido.
-
-O teste de conexão confirma a comunicação PeerJS/WebRTC naquele momento. Ele não garante que todas as redes permitam conexão direta: sem TURN, algumas combinações de NAT e firewall continuam podendo bloquear o tráfego P2P.
