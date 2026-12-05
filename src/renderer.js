@@ -230,13 +230,50 @@ async function renderHistory() {
   host.append(card);
  }
 }
+let latestUpdate=null, updateBusy=false;
 async function checkForUpdates(showNoUpdate=false) {
- const button=$('updateButton');if(!button)return;
- try{const result=await window.transferAPI.checkForUpdates();button.classList.toggle('available',!!result.available);button.title=result.available?'Atualização '+result.version+' disponível':'Verificar atualizações';
-  if(result.available){button.onclick=async()=>{const choice=confirm('TransferLab '+result.version+' está disponível. Baixar e instalar agora?');if(!choice)return;button.disabled=true;try{toast('Baixando atualização e verificando SHA-256…');await window.transferAPI.downloadUpdate(result.assetUrl,result.checksumUrl,result.version);toast('Download verificado. O instalador será aberto.');await window.transferAPI.installUpdate();}catch(error){toast('Não foi possível atualizar: '+error.message);await log('error','update-install-failed',{message:error.message});}finally{button.disabled=false;}};}
-  else {button.onclick=async()=>{button.disabled=true;await checkForUpdates(true);button.disabled=false;};if(showNoUpdate&&!result.error)toast('TransferLab atualizado.');}
- }catch(error){await log('warning','update-check-ui-failed',{message:error.message});}
+ const button=$('updateButton'),dot=$('updateDot');if(!button)return null;
+ button.classList.add('checking');button.title='Verificando atualizações…';
+ try {
+  const result=await window.transferAPI.checkForUpdates();
+  latestUpdate=result;
+  button.classList.toggle('available',!!result.available);
+  if(dot)dot.style.display=result.available?'block':'none';
+  button.title=result.available?'Atualização '+result.version+' disponível':'Verificar atualizações';
+  if(result.error){button.title='Falha ao verificar: '+result.error;if(showNoUpdate)toast('Falha ao consultar atualizações: '+result.error);}
+  else if(showNoUpdate&&!result.available)toast('Você já está usando a versão mais recente ('+result.currentVersion+').');
+  await log('info','update-check-complete',{currentVersion:result.currentVersion,latestVersion:result.version||null,available:!!result.available,error:result.error||null});
+  return result;
+ } catch(error) {
+  button.title='Falha ao verificar atualizações';
+  if(showNoUpdate)toast('Não foi possível consultar atualizações: '+error.message);
+  await log('warning','update-check-ui-failed',{message:error.message});
+  return {available:false,error:error.message};
+ } finally {button.classList.remove('checking');}
 }
+async function handleUpdateButtonClick(){
+ const button=$('updateButton');if(!button||updateBusy)return;
+ updateBusy=true;button.disabled=true;
+ try {
+  toast('Verificando atualizações no GitHub…');
+  const result=await checkForUpdates(true);
+  if(!result||result.error)throw new Error(result?.error||'Não foi possível consultar o GitHub.');
+  if(!result.available)return;
+  const choice=confirm('TransferLab '+result.version+' está disponível. Deseja baixar, validar e instalar agora? O histórico e as configurações serão preservados.');
+  if(!choice)return;
+  toast('Baixando o instalador oficial…');
+  const downloaded=await window.transferAPI.downloadUpdate(result.assetUrl,result.checksumUrl,result.version);
+  if(!downloaded?.ok)throw new Error('O download não foi confirmado.');
+  toast('Integridade SHA-256 confirmada. Abrindo instalador…');
+  const launched=await window.transferAPI.installUpdate();
+  if(!launched?.ok)throw new Error('O Windows não confirmou a abertura do instalador.');
+ } catch(error) {
+  toast('Atualização não concluída: '+error.message);
+  await log('error','update-install-failed',{message:error.message,stack:error.stack,release:latestUpdate?.version||null});
+ } finally {updateBusy=false;button.disabled=false;}
+}
+const updateButton=$('updateButton');
+if(updateButton)updateButton.addEventListener('click',handleUpdateButtonClick);
 async function autoSendFileNow(file){
  let success=false,sendAttempted=false;
  try{
