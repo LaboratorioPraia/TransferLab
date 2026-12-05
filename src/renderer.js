@@ -4,14 +4,14 @@ const CHUNK = 8 * 1024;
 window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64-json', acknowledgedChunks: true };
 const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
 let peer=null, conn=null, files=[], incoming=null, deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
-let transfers=0, receiveQueue=Promise.resolve(), autoQueue=Promise.resolve(), reconnectTimer=null;
+let transfers=0, receiveQueue=Promise.resolve(), autoQueue=Promise.resolve(), reconnectTimer=null, connectionAttemptTimer=null, handshakeTimer=null, lastHelloAckDeviceId=null;
 const pendingAccept=new Map(), pendingComplete=new Map(), pendingChunk=new Map(), expectedSizes=new Map(), rejectionReasons=new Map();
 const $=id=>document.getElementById(id);
 const log=(level,event,details={})=>window.transferAPI.diagnosticLog({level,event,details}).catch(()=>false);
 const toast=message=>{const el=$('toast');if(!el)return;el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),4500);};
 function fmt(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<u.length-1);return n.toFixed(1)+' '+u[i];}
 function row(name,size,direction){const el=document.createElement('div');el.className='transferrow';el.innerHTML='<div class="fileicon">'+(direction==='send'?'↑':'↓')+'</div><div class="filemeta"><b></b><small></small><div class="bar"><i></i></div></div><span class="percent">0%</span>';el.querySelector('b').textContent=name;el.querySelector('small').textContent=fmt(size)+' · '+(direction==='send'?'Aguardando confirmação':'Recebendo');const host=$('activityList');host.classList.remove('empty');if(host.querySelector('.empty'))host.innerHTML='';host.appendChild(el);transfers++;$('transferCount').textContent=transfers+' itens';return{bar:el.querySelector('.bar i'),pct:el.querySelector('.percent'),meta:el.querySelector('small')};}
-function setConnected(ok){$('peerStatus').textContent=ok?'Conectado ao outro dispositivo':'Aguardando conexão';$('connectionState').textContent=ok?'Canal conectado':(peer?.open?'Disponível para conectar':'Identificador local disponível');$('sendBtn').disabled=!(ok&&files.length);$('trustCurrentBtn').disabled=!(ok&&remoteDevice);}
+function setConnected(ok){$('peerStatus').textContent=ok?(remoteDevice?'Conectado ao outro dispositivo':'Canal aberto · identificando dispositivo'):'Aguardando conexão';$('connectionState').textContent=ok?(remoteDevice?'Conexão ativa':'Canal ativo · identificando'):(peer?.open?'Disponível para conectar':'Aguardando sinalização');$('sendBtn').disabled=!(ok&&remoteDevice&&files.length);$('trustCurrentBtn').disabled=!(ok&&remoteDevice);}
 function encodeBase64(value){const b=value instanceof ArrayBuffer?new Uint8Array(value):new Uint8Array(value.buffer||value,value.byteOffset||0,value.byteLength);let s='';for(let i=0;i<b.length;i+=0x6000)s+=String.fromCharCode(...b.subarray(i,i+0x6000));return btoa(s);}
 function decodeBase64(value){const s=atob(value),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b.buffer;}
 function waitFor(map,id,timeout=45000){return new Promise(resolve=>{const timer=setTimeout(()=>{map.delete(id);resolve(false);},timeout);map.set(id,value=>{clearTimeout(timer);map.delete(id);resolve(value);});});}
@@ -33,25 +33,53 @@ async function init(){
   peer.on('open',id=>{$('myId').textContent=id;$('connectionState').textContent='Disponível para conectar';log('info','peer-open',{peerId:id});});
   peer.on('connection',connection=>{if(conn&&(conn.open||conn.opening)){connection.close();log('warning','incoming-connection-rejected',{reason:'busy'});return;}attach(connection);});
   peer.on('error',error=>{console.error(error);$('connectionState').textContent='Falha no serviço: '+(error.type||'erro');log('error','peerjs-error',{type:error.type||null,message:error.message||String(error)});toast('Falha na sinalização: '+(error.type||error.message||'erro'));});
-  peer.on('disconnected',()=>{$('connectionState').textContent='Sinalização desconectada; tentando reconectar…';log('warning','peer-disconnected',{});if(peer&&!peer.destroyed&&!reconnectTimer)reconnectTimer=setTimeout(()=>{reconnectTimer=null;try{peer.reconnect();}catch(e){log('error','peer-reconnect-failed',{message:e.message});}},2500);});
-  peer.on('close',()=>{$('connectionState').textContent='Serviço de conexão encerrado';log('error','peer-closed',{});});
+  peer.on('disconnected',()=>{$('connectionState').textContent='Sinalização desconectada; tentando reconectar…';log('warning','peer-disconnected',{});if(conn&&!conn.open){const stale=conn;releaseConnection(stale,'A sinalização caiu antes da abertura do canal.');try{stale.close();}catch{}}if(peer&&!peer.destroyed&&!reconnectTimer)reconnectTimer=setTimeout(()=>{reconnectTimer=null;try{if(peer&&!peer.destroyed&&!peer.open)peer.reconnect();}catch(e){log('error','peer-reconnect-failed',{message:e.message});}},3000);});
+  peer.on('close',()=>{$('connectionState').textContent='Serviço de conexão encerrado';if(conn)releaseConnection(conn,'O serviço de sinalização foi encerrado.');log('error','peer-closed',{});});
   setTimeout(()=>{if(peer&&!peer.open&&!peer.destroyed){$('connectionState').textContent='Servidor não respondeu. Código permanente preservado; verifique internet/firewall.';log('warning','peer-open-timeout',{peerId:deviceInfo.id,server:'0.peerjs.com'});}},15000);
   window.transferAPI.onFolderFileReady(file=>{autoQueue=autoQueue.then(()=>autoSendFileNow(file)).catch(e=>log('error','auto-queue-failed',{message:e.message}));});
   const watch=await window.transferAPI.startFolderWatch().catch(e=>({ok:false,reason:e.message}));
   if(!watch.ok&&settings.monitorFolder)log('warning','folder-watch-not-started',{reason:watch.reason||'unknown'});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
+function releaseConnection(connection,reason='Conexão encerrada.') {
+ if(connectionAttemptTimer){clearTimeout(connectionAttemptTimer);connectionAttemptTimer=null;}
+ if(handshakeTimer){clearTimeout(handshakeTimer);handshakeTimer=null;}
+ if(conn===connection){conn=null;remoteDevice=null;remoteAuthenticated=false;window.transferConnection=null;setConnected(false);}
+ if(incoming){const current=incoming;incoming=null;window.transferAPI.saveAbort(current.path).catch(()=>{});}
+ rejectPending(reason);
+}
 function attach(connection){
- conn=connection;remoteDevice=null;remoteAuthenticated=false;window.transferConnection=connection;setConnected(false);
+ conn=connection;remoteDevice=null;remoteAuthenticated=false;lastHelloAckDeviceId=null;window.transferConnection=connection;setConnected(false);
  let opened=false;
- const onOpen=()=>{if(opened||conn!==connection)return;opened=true;setConnected(true);sendHello(connection);log('info','data-channel-open',{peer:connection.peer,serialization:'json'});toast('Canal de dados aberto. Identificando dispositivo…');};
+ const onOpen=()=>{if(opened||conn!==connection)return;opened=true;if(connectionAttemptTimer){clearTimeout(connectionAttemptTimer);connectionAttemptTimer=null;}handshakeTimer=setTimeout(()=>{if(conn===connection&&!remoteDevice){log('error','remote-handshake-timeout',{peer:connection.peer,timeoutMs:20000});try{connection.close();}catch{}releaseConnection(connection,'O destino abriu o canal, mas não concluiu a identificação.');}},20000);setConnected(true);sendHello(connection);log('info','data-channel-open',{peer:connection.peer,serialization:'json'});toast('Canal de dados aberto. Identificando dispositivo…');};
  connection.on('open',onOpen);
  if(connection.open)setTimeout(onOpen,0);
+ connectionAttemptTimer=setTimeout(()=>{if(conn===connection&&!opened){log('error','connection-open-timeout',{peer:connection.peer,timeoutMs:30000});try{connection.close();}catch{}releaseConnection(connection,'Tempo limite ao abrir o canal. A conexão antiga foi liberada; tente novamente.');}},30000);
  connection.on('data',data=>{receiveQueue=receiveQueue.then(()=>handleData(data,connection)).catch(async e=>{console.error(e);await log('error','receive-handler-failed',{message:e.message,stack:e.stack});try{safeSend(connection,{type:'file-reject',id:incoming?.id||data?.id,reason:'receiver-error'});}catch{}if(incoming&&conn===connection){const current=incoming;await window.transferAPI.saveAbort(current.path);await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:remoteDevice?.id||null,error:e.message,technical:e.stack||e.message});window.transferAPI.transferDialog({direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:e.message||'Erro no recebimento',failed:true}).catch(()=>{});incoming=null;}toast('Erro no recebimento: '+e.message);});});
- connection.on('close',()=>{log('warning','data-channel-closed',{peer:connection.peer});if(conn===connection){conn=null;remoteDevice=null;remoteAuthenticated=false;setConnected(false);}if(incoming){window.transferAPI.saveAbort(incoming.path);incoming=null;}rejectPending('A conexão foi encerrada.');});
- connection.on('error',error=>{console.error(error);log('error','data-connection-error',{message:error.message||String(error),peer:connection.peer});toast('Erro no canal de transferência.');});
+ connection.on('close',()=>{log('warning','data-channel-closed',{peer:connection.peer});releaseConnection(connection,'A conexão foi encerrada.');});
+ connection.on('error',error=>{console.error(error);log('error','data-connection-error',{message:error.message||String(error),peer:connection.peer});toast('Erro no canal de transferência. A sessão foi liberada.');try{connection.close();}catch{}releaseConnection(connection,'Erro no canal de dados.');});
 }
-$('connectBtn').onclick=()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(!peer?.open)return toast('Servidor de sinalização ainda não está disponível. O código local continua válido.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');if(conn&&(conn.open||conn.opening))return toast('Já existe uma conexão em andamento.');try{$('connectionState').textContent='Chamando dispositivo…';attach(peer.connect(id,{reliable:true,serialization:'json'}));log('info','outgoing-connection-started',{targetPeerId:id});}catch(e){log('error','connect-start-failed',{message:e.message});toast('Não foi possível conectar: '+e.message);}};
+async function waitForPeerOpen(timeout=30000){
+ const started=Date.now();
+ while(Date.now()-started<timeout){if(peer?.open&&!peer.destroyed)return true;if(!peer||peer.destroyed)throw new Error('O serviço de conexão foi encerrado.');await new Promise(resolve=>setTimeout(resolve,250));}
+ throw new Error('O servidor de sinalização não voltou a ficar disponível após a queda de rede.');
+}
+async function connectToTarget(target,timeout=45000){
+ if(conn?.open&&remoteDevice?.id===target)return true;
+ if(conn){const previous=conn;releaseConnection(previous,'Substituindo uma sessão anterior.');try{previous.close();}catch{}}
+ await waitForPeerOpen();
+ lastHelloAckDeviceId=null;
+ attach(peer.connect(target,{reliable:true,serialization:'json'}));
+ await waitForRemote(target,timeout);
+ if(remoteDevice?.id!==target)throw new Error('O dispositivo conectado não corresponde ao destino configurado.');
+ return true;
+}
+async function waitForHelloAck(targetId,timeout=12000){
+ const started=Date.now();
+ while(Date.now()-started<timeout){if(lastHelloAckDeviceId===targetId)return true;await new Promise(resolve=>setTimeout(resolve,100));}
+ throw new Error('O canal abriu, mas o destino não confirmou a comunicação de retorno.');
+}
+$('connectBtn').onclick=()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(!peer?.open)return toast('Servidor de sinalização ainda não está disponível. O código local continua válido.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');if(conn&&(conn.open||conn.opening))return toast('Já existe uma conexão em andamento.');if(conn){const previous=conn;releaseConnection(previous,'Liberando conexão anterior.');try{previous.close();}catch{}}try{$('connectionState').textContent='Chamando dispositivo…';attach(peer.connect(id,{reliable:true,serialization:'json'}));log('info','outgoing-connection-started',{targetPeerId:id});}catch(e){log('error','connect-start-failed',{message:e.message});toast('Não foi possível conectar: '+e.message);}};
 $('chooseFiles').onclick=async()=>{files=await window.transferAPI.pickFiles();renderFiles();};
 function renderFiles(){$('selectedFiles').textContent=files.length?files.map(f=>f.name+' ('+fmt(f.size)+')').join(' · '):'';$('sendBtn').disabled=!(conn?.open&&remoteDevice&&files.length);}
 $('sendBtn').onclick=async()=>{if(!conn?.open||!remoteDevice)return toast('Conecte e aguarde a identificação do outro dispositivo.');$('sendBtn').disabled=true;try{for(const file of files)await sendFile(file,conn);files=[];renderFiles();}catch(e){console.error(e);await log('error','transfer-failed',{message:e.message,stack:e.stack});toast('Transferência interrompida: '+e.message);}finally{renderFiles();}};
@@ -99,14 +127,14 @@ async function handleData(data,connection){
  if(data.type==='hello'){
   if(data.device&&typeof data.device.id==='string'){
    remoteDevice={id:data.device.id,name:String(data.device.name||'Dispositivo'),version:data.device.version||null,protocol:data.protocol||null};
-   $('remoteDeviceLabel').textContent=remoteDevice.name+' · '+remoteDevice.id;
+   if(handshakeTimer){clearTimeout(handshakeTimer);handshakeTimer=null;}window.transferConnection=connection;$('remoteDeviceLabel').textContent=remoteDevice.name+' · '+remoteDevice.id;
    $('trustCurrentBtn').disabled=false;
    safeSend(connection,{type:'hello-ack',protocol:4,deviceId:deviceInfo.id});
    const token=settings?.peerTokens?.[remoteDevice.id];if(token)safeSend(connection,{type:'auth',protocol:4,deviceId:deviceInfo.id,token});
    renderFiles();setConnected(!!connection.open);log('info','remote-device-identified',{deviceId:remoteDevice.id,name:remoteDevice.name,protocol:data.protocol||null});
   }return;
  }
- if(data.type==='hello-ack'){log('info','remote-hello-ack',{deviceId:data.deviceId||null});return;}
+ if(data.type==='hello-ack'){lastHelloAckDeviceId=data.deviceId||null;window.transferLastHelloAckDeviceId=lastHelloAckDeviceId;log('info','remote-hello-ack',{deviceId:data.deviceId||null});return;}
  if(data.type==='auth'){
   const trusted=(settings?.trustedDevices||[]).find(item=>item.id===remoteDevice?.id);
   remoteAuthenticated=!!trusted?.token&&trusted.token===data.token&&data.deviceId===remoteDevice?.id;
@@ -192,7 +220,7 @@ async function renderHistory() {
   info.append(title,meta);
   const actions=document.createElement('div');actions.className='history-actions';
   const status=document.createElement('span');status.className='history-status '+(item.status==='success'||item.status==='retried'?'success':item.status==='failed'?'failed':'');status.textContent=item.status==='success'?'Concluído':item.status==='retried'?'Reenviado':'Falhou';actions.append(status);
-  if(item.direction==='send'&&item.status==='failed'&&item.sourcePath){const retry=document.createElement('button');retry.className='retry-button';retry.textContent='Tentar novamente';retry.onclick=async()=>{retry.disabled=true;retry.textContent='Preparando…';try{const target=item.remoteDeviceId;if(!conn?.open||remoteDevice?.id!==target){if(!target)throw new Error('Não há código de destino salvo neste registro. Conecte ao computador novamente.');if(conn?.open)conn.close();if(!peer?.open)throw new Error('O serviço de conexão ainda não está disponível.');attach(peer.connect(target,{reliable:true,serialization:'json'}));await waitForRemote(target);}if(!remoteDevice||remoteDevice.id!==target)throw new Error('O computador conectado não corresponde ao destino original.');const file=await window.transferAPI.historyRetryFile(item.id);await sendFile(file,conn);await window.transferAPI.historyMarkRetried(item.id);toast('Reenvio concluído.');}catch(error){toast(explainTransferError(error.message));await log('error','manual-retry-failed',{historyId:item.id,message:error.message});}finally{await renderHistory();}};actions.append(retry);}
+  if(item.direction==='send'&&item.status==='failed'&&item.sourcePath){const retry=document.createElement('button');retry.className='retry-button';retry.textContent='Tentar novamente';retry.onclick=async()=>{retry.disabled=true;retry.textContent='Preparando…';try{const target=item.remoteDeviceId;if(!target)throw new Error('Não há código de destino salvo neste registro. Conecte ao computador novamente.');await connectToTarget(target);const file=await window.transferAPI.historyRetryFile(item.id);await sendFile(file,conn);await window.transferAPI.historyMarkRetried(item.id);toast('Reenvio concluído.');}catch(error){toast(explainTransferError(error.message));await log('error','manual-retry-failed',{historyId:item.id,message:error.message});}finally{await renderHistory();}};actions.append(retry);}
   card.append(info,actions);
   if(item.status==='failed'&&item.error){const error=document.createElement('div');error.className='history-error';error.textContent=explainTransferError(item.error)+' '+item.error;card.append(error);}
   if(item.technical){const technical=document.createElement('details');technical.className='history-technical';const summary=document.createElement('summary');summary.textContent='Detalhes técnicos';const pre=document.createElement('pre');pre.textContent=item.technical;technical.append(summary,pre);card.append(technical);}
@@ -211,7 +239,7 @@ async function autoSendFileNow(file){
  try{
   if(!settings?.monitorFolder||!settings?.autoTargetPeerId)throw new Error('Configure a pasta monitorada e o dispositivo de destino.');
   const target=settings.autoTargetPeerId;
-  if(!conn?.open){if(conn&&(conn.open||conn.opening))throw new Error('Há outra conexão em andamento.');if(!peer?.open)throw new Error('Serviço de sinalização indisponível.');attach(peer.connect(target,{reliable:true,serialization:'json'}));}
+  if(!conn?.open||remoteDevice?.id!==target)await connectToTarget(target);
   await waitForRemote(target);
   if(remoteDevice?.id!==target)throw new Error('O dispositivo conectado não corresponde ao destino configurado.');
   toast('Enviando automaticamente: '+file.name);sendAttempted=true;await sendFile(file,conn);success=true;toast('Envio automático confirmado: '+file.name);
@@ -230,5 +258,6 @@ $('chooseReceiveFolder').onclick=async()=>{const folder=await window.transferAPI
 $('chooseMonitorFolder').onclick=async()=>{const folder=await window.transferAPI.pickFolder();if(folder){$('monitorFolder').value=folder;await saveFolderSettings();}};
 async function saveFolderSettings(){const patch={receiveFolder:$('receiveFolder').value,monitorFolder:$('monitorFolder').value,autoTargetPeerId:$('autoTargetPeerId').value.trim(),autoStart:$('autoStart').checked};settings=await window.transferAPI.saveSettings(patch);const result=await window.transferAPI.startFolderWatch();toast(result.ok?'Configurações salvas. Monitoramento ativo.':'Configurações salvas. '+(result.reason||'Verifique a pasta.'));}
 $('saveAutomation').onclick=saveFolderSettings;
+$('testConnectionBtn').onclick=async()=>{const button=$('testConnectionBtn'),status=$('testConnectionStatus'),target=$('autoTargetPeerId').value.trim();if(!target)return toast('Informe o código permanente do computador de destino.');button.disabled=true;status.textContent='Testando sinalização e canal WebRTC…';try{await connectToTarget(target,30000);await waitForHelloAck(target,12000);status.textContent='Conexão confirmada: sinalização, DataChannel e resposta do destino.';toast('Teste de conexão concluído com sucesso.');await log('info','connection-test-success',{targetPeerId:target,iceState:conn?.peerConnection?.iceConnectionState||conn?._peerConnection?.iceConnectionState||'não exposto'});}catch(error){status.textContent='Falha: '+error.message;toast('Teste de conexão falhou: '+error.message);await log('error','connection-test-failed',{targetPeerId:target,message:error.message,stack:error.stack});}finally{if(conn){const current=conn;try{current.close();}catch{}releaseConnection(current,'Teste de conexão finalizado.');}button.disabled=false;}};
 document.querySelectorAll('.nav').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav').forEach(item=>item.classList.remove('active'));button.classList.add('active');document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('visible'));$('tab-'+button.dataset.tab).classList.add('visible');$('pageTitle').textContent=({transfer:'Enviar arquivos',devices:'Dispositivos',history:'Histórico',settings:'Configurações'})[button.dataset.tab];});
 init();
