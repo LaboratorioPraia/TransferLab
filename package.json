@@ -1,6 +1,6 @@
 {
   "name": "transferlab",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Transferência contínua de arquivos entre dispositivos",
   "main": "src/main.js",
   "author": "TransferLab",
