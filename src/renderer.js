@@ -22,6 +22,7 @@ function resolvePending(map,key,value){const fn=map.get(key);if(fn)fn(value);}
 function rejectPending(reason){for(const map of [pendingAccept,pendingComplete,pendingChunk]){for(const resolve of map.values())resolve(false);map.clear();}expectedSizes.clear();if(reason)toast(reason);}
 function safeSend(connection,message){if(!connection||!connection.open)throw new Error('Canal de dados fechado.');connection.send(message);}
 function sendHello(connection){try{safeSend(connection,{type:'hello',protocol:4,device:{id:deviceInfo.id,name:deviceInfo.name,version:deviceInfo.version}});}catch(e){log('warning','hello-send-failed',{message:e.message});}}
+function createOutgoingConnection(target){const connection=peer.connect(target,{reliable:true,serialization:'json',metadata:{initiatorId:deviceInfo.id}});connection.__transferLabInitiatorId=deviceInfo.id;return connection;}
 async function init(){
  try{
   deviceInfo=await window.transferAPI.deviceInfo();settings=await window.transferAPI.getSettings();
@@ -56,7 +57,13 @@ function releaseConnection(connection,reason='Conexão encerrada.') {
 }
 function attach(connection){
  const key=String(connection.peer),existing=sessions.get(key);
- if(existing&&existing.connection!==connection&&(existing.connection.open||existing.connection.opening)){try{connection.close();}catch{}return existing;}
+ if(existing&&existing.connection!==connection&&(existing.connection.open||existing.connection.opening)){
+  const preferredInitiator=String(deviceInfo.id).localeCompare(String(connection.peer))<=0?String(deviceInfo.id):String(connection.peer);
+  const existingInitiator=String(existing.connection.__transferLabInitiatorId||existing.connection.metadata?.initiatorId||connection.peer);
+  const newInitiator=String(connection.__transferLabInitiatorId||connection.metadata?.initiatorId||connection.peer);
+  if(existingInitiator===preferredInitiator||newInitiator!==preferredInitiator){try{connection.close();}catch{}return existing;}
+  releaseConnection(existing.connection,'Sessão duplicada substituída pela conexão iniciada pelo dispositivo prioritário.');try{existing.connection.close();}catch{}
+ }
  const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null};
  sessionByConnection.set(connection,session);sessions.set(key,session);
  if(!selectedSession)selectSession(session);else renderSessions();
@@ -76,7 +83,7 @@ async function waitForPeerOpen(timeout=30000){
 }
 async function connectToTarget(target,timeout=45000){
  const current=sessions.get(String(target));if(current?.connection?.open&&current.remoteDevice?.id===target){selectSession(current);return current;}
- await waitForPeerOpen();const session=current||attach(peer.connect(target,{reliable:true,serialization:'json'}));
+ await waitForPeerOpen();const session=current||attach(createOutgoingConnection(target));
  const found=await waitForRemote(target,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');
  selectSession(found);await waitForHelloAck(target,12000,found);return found;
 }
@@ -84,7 +91,7 @@ async function waitForHelloAck(targetId,timeout=12000,session=sessions.get(Strin
  const started=Date.now();while(Date.now()-started<timeout){if(session?.lastHelloAckDeviceId===targetId)return true;await new Promise(resolve=>setTimeout(resolve,100));}
  throw new Error('O canal abriu, mas o destino não confirmou a comunicação de retorno.');
 }
-$('connectBtn').onclick=()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(!peer?.open)return toast('Servidor de sinalização ainda não está disponível. O código local continua válido.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');try{const current=sessions.get(id);if(current){selectSession(current);if(current.remoteDevice)return toast('Este dispositivo já está conectado.');}else{attach(peer.connect(id,{reliable:true,serialization:'json'}));}log('info','outgoing-connection-started',{targetPeerId:id});}catch(e){log('error','connect-start-failed',{message:e.message});toast('Não foi possível conectar: '+e.message);}};
+$('connectBtn').onclick=()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(!peer?.open)return toast('Servidor de sinalização ainda não está disponível. O código local continua válido.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');try{const current=sessions.get(id);if(current){selectSession(current);if(current.remoteDevice)return toast('Este dispositivo já está conectado.');}else{attach(createOutgoingConnection(id));}log('info','outgoing-connection-started',{targetPeerId:id});}catch(e){log('error','connect-start-failed',{message:e.message});toast('Não foi possível conectar: '+e.message);}};
 $('chooseFiles').onclick=async()=>{files=await window.transferAPI.pickFiles();renderFiles();};
 function renderFiles(){$('selectedFiles').textContent=files.length?files.map(f=>f.name+' ('+fmt(f.size)+')').join(' · '):'';$('sendBtn').disabled=!(selectedSession?.connection?.open&&selectedSession?.remoteDevice&&files.length);}
 $('sendBtn').onclick=async()=>{const session=selectedSession;if(!session?.connection?.open||!session.remoteDevice)return toast('Selecione um computador conectado na aba Dispositivos.');const sourceList=files;const batch=sourceList.slice();if(!batch.length)return;$('sendBtn').disabled=true;try{for(const file of batch)await sendFile(file,session.connection);if(files===sourceList)files=[];renderFiles();}catch(e){console.error(e);await log('error','transfer-failed',{peer:session.remoteDevice?.id,message:e.message,stack:e.stack});toast('Transferência interrompida: '+e.message);}finally{renderFiles();}};
