@@ -11,7 +11,7 @@ const $=id=>document.getElementById(id);
 const log=(level,event,details={})=>window.transferAPI.diagnosticLog({level,event,details}).catch(()=>false);
 const toast=message=>{const el=$('toast');if(!el)return;el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),4500);};
 function fmt(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<u.length-1);return n.toFixed(1)+' '+u[i];}
-function row(name,size,direction){const el=document.createElement('div');el.className='transferrow';el.innerHTML='<div class="fileicon">'+(direction==='send'?'↑':'↓')+'</div><div class="filemeta"><b></b><small></small><div class="bar"><i></i></div></div><span class="percent">0%</span>';el.querySelector('b').textContent=name;el.querySelector('small').textContent=fmt(size)+' · '+(direction==='send'?'Aguardando confirmação':'Recebendo');const host=$('activityList');host.classList.remove('empty');if(host.querySelector('.empty'))host.innerHTML='';host.appendChild(el);transfers++;$('transferCount').textContent=transfers+' itens';return{bar:el.querySelector('.bar i'),pct:el.querySelector('.percent'),meta:el.querySelector('small')};}
+function row(name,size,direction,deviceName=''){const el=document.createElement('div');el.className='transferrow';el.innerHTML='<div class="fileicon">'+(direction==='send'?'↑':'↓')+'</div><div class="filemeta"><b></b><small></small><div class="bar"><i></i></div></div><span class="percent">0%</span>';el.querySelector('b').textContent=name;el.querySelector('small').textContent=fmt(size)+' · '+(deviceName?deviceName+' · ':'')+(direction==='send'?'Aguardando confirmação':'Recebendo');const host=$('activityList');host.classList.remove('empty');if(host.querySelector('.empty'))host.innerHTML='';host.appendChild(el);transfers++;$('transferCount').textContent=transfers+' itens';return{bar:el.querySelector('.bar i'),pct:el.querySelector('.percent'),meta:el.querySelector('small')};}
 function sessionFor(connection){return connection?sessionByConnection.get(connection)||null:null;}
 function selectSession(session){selectedSession=session||null;conn=session?.connection||null;remoteDevice=session?.remoteDevice||null;remoteAuthenticated=!!session?.authenticated;setConnected(!!session?.connection?.open);renderFiles();renderSessions();}
 function setConnected(ok){const active=[...sessions.values()].filter(s=>s.connection.open&&s.remoteDevice).length;$('peerStatus').textContent=active?active+' dispositivo(s) conectado(s)':'Aguardando conexão';$('connectionState').textContent=ok?'Conexão ativa · '+(remoteDevice?.name||'identificando'):(peer?.open?'Disponível para conectar':'Aguardando sinalização')+(sessions.size?' · '+sessions.size+' sessão(ões)':'');$('sendBtn').disabled=!(ok&&selectedSession?.remoteDevice&&files.length);$('trustCurrentBtn').disabled=!(ok&&selectedSession?.remoteDevice);}
@@ -90,9 +90,9 @@ function renderFiles(){$('selectedFiles').textContent=files.length?files.map(f=>
 $('sendBtn').onclick=async()=>{const session=selectedSession;if(!session?.connection?.open||!session.remoteDevice)return toast('Selecione um computador conectado na aba Dispositivos.');$('sendBtn').disabled=true;try{for(const file of files)await sendFile(file,session.connection);files=[];renderFiles();}catch(e){console.error(e);await log('error','transfer-failed',{message:e.message,stack:e.stack});toast('Transferência interrompida: '+e.message);}finally{renderFiles();}};
 async function sendFile(file,connection){
  const session=sessionFor(connection);if(!connection?.open||!session?.remoteDevice)throw new Error('Conexão indisponível.');
- const id=crypto.randomUUID(),ui=row(file.name,file.size,'send');session.transferIds.add(id);
+ const id=crypto.randomUUID(),ui=row(file.name,file.size,'send',session.remoteDevice.name);session.transferIds.add(id);
  expectedSizes.set(id,file.size);
- window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:0,status:'Verificando arquivo'}).catch(()=>{});
+ window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size)+' · '+session.remoteDevice.name,percent:0,status:'Verificando arquivo'}).catch(()=>{});
  try{
   const sha256=await window.transferAPI.hashFile(file.path,{size:file.size,mtimeMs:file.mtimeMs});
   const accepted=waitFor(pendingAccept,id,90000);
@@ -159,7 +159,7 @@ async function handleData(data,connection){
   const trusted=!!session.authenticated&&(settings?.trustedDevices||[]).some(item=>item.id===session.remoteDevice?.id);
   const target=await window.transferAPI.saveStart(data.name,trusted,session.remoteDevice?.id||'');
   if(!target){safeSend(connection,{type:'file-reject',id:data.id,reason:'cancelled'});toast('Recebimento cancelado para '+(session.remoteDevice?.name||'dispositivo')+'.');return;}
-  session.incoming={id:data.id,name:data.name,size:data.size,path:target.path,finalPath:target.finalPath,received:0,ui:row(data.name,data.size,'receive')};
+  session.incoming={id:data.id,name:data.name,size:data.size,path:target.path,finalPath:target.finalPath,received:0,ui:row(data.name,data.size,'receive',session.remoteDevice?.name||'Dispositivo')};
   window.transferAPI.transferDialog({transferId:data.id,direction:'receive',name:data.name,detail:fmt(data.size)+' · '+(session.remoteDevice?.name||'Dispositivo'),percent:0,status:'Recebendo arquivo'}).catch(()=>{});
   safeSend(connection,{type:'file-accept',id:data.id});await log('info','transfer-accepted',{peer:session.remoteDevice?.id,name:data.name,size:data.size,autoReceive:trusted});return;
  }
