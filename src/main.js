@@ -20,7 +20,7 @@ const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
 const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 3 });
 async function readConfig() {
-  try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 2) { merged.autoStart = true; merged.settingsVersion = 2; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
+  try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 3) { merged.deviceAliases = merged.deviceAliases || {}; merged.deviceReceiveFolders = merged.deviceReceiveFolders || {}; merged.settingsVersion = 3; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
   catch { const initial = defaults(); await fs.promises.mkdir(path.dirname(configPath()), { recursive: true }); await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8'); return initial; }
 }
 async function writeConfig(patch) {
@@ -404,7 +404,7 @@ ipcMain.handle('save-start', async (_e, name, autoReceive, remoteDeviceId = '') 
     const ext = path.extname(safe), base = path.basename(safe, ext);
     chosen = path.join(receiveFolder, safe);
     let i = 1;
-    while (fs.existsSync(chosen)) chosen = path.join(c.receiveFolder, base + ' (' + i++ + ')' + ext);
+    while (fs.existsSync(chosen)) chosen = path.join(receiveFolder, base + ' (' + i++ + ')' + ext);
   } else {
     await appendLog({ level: 'info', event: 'incoming-save-dialog-opened', details: { remoteDeviceId: String(remoteDeviceId || ''), name: safe } });
     const preferredFolder = deviceFolder || c.receiveFolder;
