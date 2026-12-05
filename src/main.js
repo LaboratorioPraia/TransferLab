@@ -8,8 +8,7 @@ const { spawn } = require('child_process');
 
 let win;
 let tray = null;
-let transferDialog = null;
-let transferDialogTimer = null;
+const transferDialogs = new Map();
 let isQuitting = false;
 let watcher = null;
 let watcherPoll = null;
@@ -19,7 +18,7 @@ const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 2 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 3 });
 async function readConfig() {
   try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 2) { merged.autoStart = true; merged.settingsVersion = 2; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
   catch { const initial = defaults(); await fs.promises.mkdir(path.dirname(configPath()), { recursive: true }); await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8'); return initial; }
@@ -130,7 +129,7 @@ function createWindow() {
   createTray();
 }
 function showTransferDialog(payload) {
-  if (transferDialogTimer) { clearTimeout(transferDialogTimer); transferDialogTimer = null; }
+  const key = String(payload.transferId || (String(payload.direction || 'send') + ':' + String(payload.name || 'Arquivo'))).slice(0, 220);
   const safe = JSON.stringify({
     direction: payload.direction === 'receive' ? 'receive' : 'send',
     name: String(payload.name || 'Arquivo').slice(0, 180),
@@ -138,18 +137,23 @@ function showTransferDialog(payload) {
     percent: Math.max(0, Math.min(100, Number(payload.percent) || 0)),
     status: String(payload.status || 'Em andamento').slice(0, 100)
   }).replace(/</g, '\\u003c');
-  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#edf2f5;font-family:Segoe UI,Arial;color:#202b3a"><main style="margin:18px;padding:24px 26px;border-radius:24px;background:#f7f9fb;box-shadow:12px 12px 28px #d5dde3,-12px -12px 28px #fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:19px;font-weight:600;margin:13px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:22px"></div><div style="height:9px;border-radius:20px;background:#e2e7ed;overflow:hidden;box-shadow:inset 2px 2px 5px #cfd6de"><div id="bar" style="height:100%;width:0;background:linear-gradient(90deg,#3296ed,#3836f2);border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div></main><script>function update(p){document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;}window.update=update;update(${safe});</script></body></html>`;
-  if (!transferDialog || transferDialog.isDestroyed()) {
-    const area = screen.getPrimaryDisplay().workArea;
-    transferDialog = new BrowserWindow({ x: Math.round(area.x + (area.width - 470) / 2), y: Math.round(area.y + (area.height - 205) / 2), width: 470, height: 205, frame: false, resizable: false, movable: true, minimizable: false, maximizable: false, alwaysOnTop: true, show: false, backgroundColor: '#edf2f5', skipTaskbar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
-    transferDialog.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    transferDialog.once('ready-to-show', () => transferDialog.show());
-    transferDialog.on('closed', () => { transferDialog = null; });
+  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#edf2f5;font-family:Segoe UI,Arial;color:#202b3a"><main style="margin:14px;padding:20px 22px;border-radius:20px;background:#f7f9fb;box-shadow:8px 8px 20px #d5dde3,-8px -8px 20px #fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:18px;font-weight:600;margin:12px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:18px"></div><div style="height:8px;border-radius:20px;background:#e2e7ed;overflow:hidden"><div id="bar" style="height:100%;width:0;background:linear-gradient(90deg,#3296ed,#3836f2);border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:11px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div></main><script>function update(p){document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;}window.update=update;update(${safe});</script></body></html>`;
+  let dialog = transferDialogs.get(key);
+  if (!dialog || dialog.isDestroyed()) {
+    dialog = new BrowserWindow({ width: 470, height: 220, minWidth: 390, minHeight: 190, frame: true, resizable: false, movable: true, minimizable: true, maximizable: false, alwaysOnTop: false, show: false, backgroundColor: '#edf2f5', skipTaskbar: false, title: 'TransferLab · ' + (payload.direction === 'receive' ? 'Recebimento' : 'Envio'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    transferDialogs.set(key, dialog);
+    dialog.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    dialog.once('ready-to-show', () => { if (!dialog.isDestroyed()) dialog.show(); });
+    dialog.on('closed', () => transferDialogs.delete(key));
   } else {
-    transferDialog.webContents.executeJavaScript('window.update(' + safe + ')').catch(() => {});
-    if (!transferDialog.isVisible()) transferDialog.show();
+    dialog.webContents.executeJavaScript('window.update(' + safe + ')').catch(() => {});
   }
-  if (payload.done || payload.failed) transferDialogTimer = setTimeout(() => { if (transferDialog && !transferDialog.isDestroyed()) transferDialog.close(); transferDialogTimer = null; }, 4500);
+  const previous = transferDialogs.get(key + ':timer');
+  if (previous) clearTimeout(previous);
+  if (payload.done || payload.failed) {
+    const timer = setTimeout(() => { const current = transferDialogs.get(key); if (current && !current.isDestroyed()) current.close(); transferDialogs.delete(key + ':timer'); }, 6500);
+    transferDialogs.set(key + ':timer', timer);
+  }
 }
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
@@ -164,7 +168,7 @@ app.whenReady().then(async () => {
 });
 }
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
-app.on('before-quit', () => { isQuitting = true; if (watcher) { watcher.close(); watcher = null; } if (watcherPoll) { clearInterval(watcherPoll); watcherPoll = null; } if (transferDialogTimer) { clearTimeout(transferDialogTimer); transferDialogTimer = null; } if (transferDialog && !transferDialog.isDestroyed()) transferDialog.close(); if (tray) { tray.destroy(); tray = null; } });
+app.on('before-quit', () => { isQuitting = true; if (watcher) { watcher.close(); watcher = null; } if (watcherPoll) { clearInterval(watcherPoll); watcherPoll = null; } for (const [key, timer] of transferDialogs) { if (key.endsWith(':timer')) clearTimeout(timer); else if (timer && !timer.isDestroyed()) timer.close(); } transferDialogs.clear(); if (tray) { tray.destroy(); tray = null; } });
 app.on('window-all-closed', () => {});
 
 ipcMain.handle('window-control', async (_e, action) => { if (!win) return false; if (action === 'minimize') win.minimize(); else if (action === 'hide') win.hide(); else if (action === 'close') win.hide(); return true; });
@@ -257,7 +261,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'monitorFolder', 'autoTargetPeerId', 'autoStart']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'monitorFolder', 'autoTargetPeerId', 'autoStart', 'deviceAliases', 'deviceReceiveFolders']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
   return c;
@@ -389,14 +393,16 @@ ipcMain.handle('hash-file', async (_e, filePath, expected = null) => {
   if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error('O arquivo mudou durante a verificação de integridade.');
   return hash.digest('hex');
 });
-ipcMain.handle('save-start', async (_e, name, autoReceive) => {
+ipcMain.handle('save-start', async (_e, name, autoReceive, remoteDeviceId = '') => {
   const safe = String(name || 'arquivo').replace(/[\\/:*?"<>|\x00-\x1F]/g, '_').slice(0, 180) || 'arquivo';
   const c = await readConfig();
   let chosen;
-  if (autoReceive && c.receiveFolder) {
-    await fs.promises.mkdir(c.receiveFolder, { recursive: true });
+  const deviceFolder = remoteDeviceId && c.deviceReceiveFolders ? c.deviceReceiveFolders[String(remoteDeviceId)] : '';
+  const receiveFolder = deviceFolder || c.receiveFolder;
+  if (autoReceive && receiveFolder) {
+    await fs.promises.mkdir(receiveFolder, { recursive: true });
     const ext = path.extname(safe), base = path.basename(safe, ext);
-    chosen = path.join(c.receiveFolder, safe);
+    chosen = path.join(receiveFolder, safe);
     let i = 1;
     while (fs.existsSync(chosen)) chosen = path.join(c.receiveFolder, base + ' (' + i++ + ')' + ext);
   } else {
