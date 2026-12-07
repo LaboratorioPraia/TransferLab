@@ -96,7 +96,7 @@ async function waitForPeerOpen(timeout=45000){
 async function connectToTarget(target,timeout=45000){
  const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);
  let current=sessions.get(id);
- if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.health==='connected'&&Date.now()-(current.lastPongAt||0)<22000){selectSession(current);return current;}
+ if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.health==='connected'&&current.lastHelloAckDeviceId===id&&(!current.remoteCapabilities?.includes('heartbeat-v1')||Date.now()-(current.lastPongAt||0)<22000)){selectSession(current);return current;}
  if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.');try{stale.close();}catch{}}
  await waitForPeerOpen();current=attach(createOutgoingConnection(id));
  const found=await waitForRemote(id,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');
