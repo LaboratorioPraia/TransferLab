@@ -155,7 +155,7 @@ async function handleData(data,connection){
  if(data.type==='hello'){
   if(data.device&&typeof data.device.id==='string'){
    if(String(connection.peer)!==String(data.device.id)){log('warning','peer-identity-mismatch',{peer:connection.peer,reportedId:data.device.id});try{connection.close();}catch{}return;}
-   session.remoteDevice={id:data.device.id,name:String(settings?.deviceAliases?.[data.device.id]||data.device.name||'Dispositivo'),reportedName:String(data.device.name||'Dispositivo'),version:data.device.version||null,protocol:data.protocol||null};session.remoteCapabilities=Array.isArray(data.capabilities)?data.capabilities:[];await rememberPeer(data.device.id,data.device.name||data.device.id,true).catch(e=>log('warning','remember-peer-failed',{peer:data.device.id,message:e.message}));
+   session.remoteDevice={id:data.device.id,name:String(settings?.deviceAliases?.[data.device.id]||data.device.name||'Dispositivo'),reportedName:String(data.device.name||'Dispositivo'),version:data.device.version||null,protocol:data.protocol||null};session.remoteCapabilities=Array.isArray(data.capabilities)?data.capabilities:[];await rememberPeer(data.device.id,session.remoteDevice.name||data.device.id,true).catch(e=>log('warning','remember-peer-failed',{peer:data.device.id,message:e.message}));
    clearTimeout(session.handshakeTimer);safeSend(connection,{type:'hello-ack',protocol:4,deviceId:deviceInfo.id});
    const token=settings?.peerTokens?.[session.remoteDevice.id];if(token)safeSend(connection,{type:'auth',protocol:4,deviceId:deviceInfo.id,token});
    if(!selectedSession||selectedSession===session)selectSession(session);else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
