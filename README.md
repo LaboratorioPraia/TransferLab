@@ -1,4 +1,4 @@
-# TransferLab 0.3.0 — sessões simultâneas entre dispositivos
+# TransferLab 0.3.1 — recuperação de rede e cancelamento de transferências
 
 Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
 
@@ -12,6 +12,17 @@ Aplicativo Windows para transferência de arquivos entre computadores usando Pee
 - Diálogos de progresso minimizáveis e sem permanecer fixados sobre todas as janelas.
 - Diálogo de escolha do local de recebimento independente da janela principal, evitando que uma janela oculta impeça a confirmação do início do arquivo.
 - Logs explícitos de abertura e fechamento do diálogo de recebimento para facilitar o diagnóstico.
+
+## Estabilidade 0.3.1
+- Monitoramento periódico de cada canal entre versões que anunciam a capacidade `heartbeat-v1` (sinal a cada 5 segundos; sessão considerada sem resposta após 22 segundos).
+- Ao perder a sinalização PeerJS, descarta sessões antigas, reconecta a sinalização com espera progressiva e tenta restabelecer automaticamente os dispositivos conhecidos.
+- Ao recuperar a rede local, inicia novamente a sinalização e a reconexão dos dispositivos que estavam conectados.
+- O botão Conectar verifica e descarta sessões antigas antes de abrir um novo canal, apresentando o estado da tentativa.
+- Desconexão manual é comunicada ao outro computador e pausa a reconexão automática nos dois lados; uma nova conexão manual reativa a sessão.
+- Diagnóstico usa a referência real da conexão selecionada e não marca ICE como falha quando PeerJS não expõe essa propriedade, mas o canal está aberto.
+- Diálogos de envio e recebimento oferecem Cancelar transferência. O cancelamento informa o outro lado, interrompe a fila de blocos e apaga o arquivo parcial.
+- Na inicialização, remove arquivos parciais abandonados do TransferLab nas pastas de recebimento configuradas.
+- Compatibilidade: heartbeat é negociado por capacidade; clientes anteriores que não anunciam esse recurso não são desconectados por ausência de resposta ao heartbeat. Para cancelamento iniciado pelo receptor, também é enviado o comando de rejeição compatível com clientes anteriores.
 
 ## Estabilidade e integridade
 - Protocolo PeerJS v4, transferência em blocos confirmados e validação SHA-256 antes de publicar o arquivo final.
