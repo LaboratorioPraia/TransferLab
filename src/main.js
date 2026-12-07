@@ -23,12 +23,17 @@ async function readConfig() {
   try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 4) { merged.deviceAliases = merged.deviceAliases || {}; merged.deviceReceiveFolders = merged.deviceReceiveFolders || {}; const known = new Map((Array.isArray(merged.knownDevices) ? merged.knownDevices : []).filter(item => item?.id).map(item => [String(item.id), item])); for (const item of merged.trustedDevices || []) if (item?.id && !known.has(String(item.id))) known.set(String(item.id), { id: String(item.id), name: String(item.name || item.id), autoReconnect: true }); for (const [id, name] of Object.entries(merged.deviceAliases || {})) if (id && !known.has(id)) known.set(id, { id, name: String(name || id), autoReconnect: true }); for (const id of Object.keys(merged.peerTokens || {})) if (id && !known.has(id)) known.set(id, { id, name: id, autoReconnect: true }); if (merged.autoTargetPeerId && !known.has(String(merged.autoTargetPeerId))) known.set(String(merged.autoTargetPeerId), { id: String(merged.autoTargetPeerId), name: String(merged.autoTargetPeerId), autoReconnect: true }); merged.knownDevices = [...known.values()]; merged.settingsVersion = 4; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
   catch { const initial = defaults(); await fs.promises.mkdir(path.dirname(configPath()), { recursive: true }); await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8'); return initial; }
 }
-async function writeConfig(patch) {
-  const current = await readConfig();
-  const next = { ...current, ...patch };
-  await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
-  await fs.promises.writeFile(configPath(), JSON.stringify(next, null, 2), 'utf8');
-  return next;
+let configWriteQueue = Promise.resolve();
+function writeConfig(patch) {
+  const operation = configWriteQueue.then(async () => {
+    const current = await readConfig();
+    const next = { ...current, ...patch };
+    await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
+    await fs.promises.writeFile(configPath(), JSON.stringify(next, null, 2), 'utf8');
+    return next;
+  });
+  configWriteQueue = operation.catch(() => {});
+  return operation;
 }
 async function cleanupStalePartialFiles(cfg) { const folders = new Set([cfg?.receiveFolder, ...Object.values(cfg?.deviceReceiveFolders || {})].filter(Boolean)); for (const folder of folders) { try { const entries = await fs.promises.readdir(folder, { withFileTypes: true }); for (const entry of entries) { if (entry.isFile() && entry.name.includes('.transferlab-') && entry.name.endsWith('.part')) await fs.promises.rm(path.join(folder, entry.name), { force: true }); } } catch (error) { await appendLog({ level: 'warning', event: 'partial-cleanup-failed', details: { folder, message: error.message } }); } } }
 async function readHistory() {
