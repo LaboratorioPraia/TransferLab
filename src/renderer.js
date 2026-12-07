@@ -5,7 +5,7 @@ window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64
 const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
 let peer=null, conn=null, files=[], deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
 let transfers=0, autoQueue=Promise.resolve(), reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
-const sessions=new Map(), sessionByConnection=new WeakMap(), autoReconnectPeers=new Set(), reconnectingTargets=new Set(), reconnectAttempts=new Map(), cancelledTransfers=new Set();
+const sessions=new Map(), sessionByConnection=new WeakMap(), autoReconnectPeers=new Set(), reconnectingTargets=new Set(), reconnectAttempts=new Map(), cancelledTransfers=new Set(), connectionAttempts=new Map();
 let knownDevicesQueue=Promise.resolve();
 const pendingAccept=new Map(), pendingComplete=new Map(), pendingChunk=new Map(), expectedSizes=new Map(), rejectionReasons=new Map();
 const $=id=>document.getElementById(id);
@@ -96,7 +96,7 @@ async function waitForPeerOpen(timeout=45000){
  while(Date.now()-started<timeout){if(peer?.open&&!peer.destroyed)return true;if(!peer||peer.destroyed)throw new Error('O serviço de conexão foi encerrado.');if(Date.now()>=nextAttempt){schedulePeerReconnect();nextAttempt=Date.now()+4000;}await new Promise(resolve=>setTimeout(resolve,250));}
  throw new Error('O servidor de sinalização não voltou a ficar disponível. O TransferLab continuará tentando automaticamente.');
 }
-async function connectToTarget(target,timeout=45000){
+async function connectToTargetInternal(target,timeout=45000){
  const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);const rememberedName=settings?.deviceAliases?.[id]||(settings?.knownDevices||[]).find(item=>item.id===id)?.name||id;await rememberPeer(id,rememberedName,true).catch(e=>log('warning','remember-peer-failed',{peer:id,message:e.message}));
  let current=sessions.get(id);
  if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.lastHelloAckDeviceId===id&&(current.remoteCapabilities?.includes('heartbeat-v1')?Date.now()-(current.lastPongAt||0)<22000:current.health==='connected')){if(peer?.open)current.health='connected';selectSession(current);return current;}
@@ -104,6 +104,7 @@ async function connectToTarget(target,timeout=45000){
  await waitForPeerOpen();current=attach(createOutgoingConnection(id));
  try{const found=await waitForRemote(id,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');selectSession(found);await waitForHelloAck(id,12000,found);return found;}catch(error){const pending=sessions.get(id);if(pending){try{pending.connection.close();}catch{}releaseConnection(pending.connection,'A tentativa de conexão não foi confirmada; sessão descartada.');}throw error;}
 }
+function connectToTarget(target,timeout=45000){const id=String(target||'').trim();if(!id)return Promise.reject(new Error('Informe o código permanente do destino.'));const pending=connectionAttempts.get(id);if(pending)return pending;let tracked;const operation=connectToTargetInternal(id,timeout);tracked=operation.finally(()=>{if(connectionAttempts.get(id)===tracked)connectionAttempts.delete(id);});connectionAttempts.set(id,tracked);return tracked;}
 async function waitForHelloAck(targetId,timeout=12000,session=sessions.get(String(targetId))){
  const started=Date.now();while(Date.now()-started<timeout){if(session?.lastHelloAckDeviceId===targetId)return true;if(!session?.connection?.open)throw new Error('O canal foi encerrado antes da confirmação de retorno.');await new Promise(resolve=>setTimeout(resolve,100));}
  throw new Error('O canal abriu, mas o destino não confirmou a comunicação de retorno.');
