@@ -120,7 +120,7 @@ async function sendFile(file,connection){
   const sha256=await window.transferAPI.hashFile(file.path,{size:file.size,mtimeMs:file.mtimeMs});if(cancelledTransfers.has(id))throw new Error('Transferência cancelada pelo usuário.');
   const accepted=waitFor(pendingAccept,id,90000);
   safeSend(connection,{type:'file-start',protocol:4,id,name:file.name,size:file.size});
-  if(!(await accepted)){const reason=rejectionReasons.get(id);rejectionReasons.delete(id);throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':reason?'O receptor recusou o arquivo: '+reason:'O receptor não confirmou o início do arquivo em 90 segundos.');}
+  if(!(await accepted)){const reason=rejectionReasons.get(id);rejectionReasons.delete(id);throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':!connection.open?'Conexão perdida antes da confirmação do recebimento.':reason?'O receptor recusou o arquivo: '+reason:'O receptor não confirmou o início do arquivo em 90 segundos.');}
   let offset=0;
   while(offset<file.size){
    if(!connection.open)throw new Error('Conexão perdida durante o envio.');
@@ -129,14 +129,14 @@ async function sendFile(file,connection){
    if(!chunk?.byteLength)throw new Error('Falha ao ler arquivo de origem em '+offset+' bytes.');
    const key=id+':'+offset,ack=waitFor(pendingChunk,key,45000);
    safeSend(connection,{type:'file-chunk',protocol:4,id,offset,data:encodeBase64(chunk)});
-   if(!(await ack))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':'O receptor não confirmou o bloco iniciado em '+offset+' bytes.');
+   if(!(await ack))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':!connection.open?'Conexão perdida durante o envio do arquivo.':'O receptor não confirmou o bloco iniciado em '+offset+' bytes.');
    offset+=chunk.byteLength;
    const pct=file.size?Math.floor(offset/file.size*100):100;
    ui.bar.style.width=pct+'%';ui.pct.textContent=pct+'%';ui.meta.textContent=fmt(file.size)+' · Blocos gravados e confirmados';window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:pct,status:'Enviando com verificação de integridade'}).catch(()=>{});
   }
   const completed=waitFor(pendingComplete,id,90000);
   safeSend(connection,{type:'file-end',protocol:4,id,sha256});
-  if(!(await completed))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':'O receptor não confirmou a gravação final; arquivo não será considerado enviado.');
+  if(!(await completed))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':!connection.open?'Conexão perdida antes da confirmação final.':'O receptor não confirmou a gravação final; arquivo não será considerado enviado.');
   ui.bar.style.width='100%';ui.pct.textContent='100%';ui.meta.textContent=fmt(file.size)+' · Recebimento confirmado pelo destino';window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:100,status:'Enviado e validado',done:true}).catch(()=>{});
   await log('info','transfer-sent-confirmed',{name:file.name,size:file.size,remoteDeviceId:session.remoteDevice?.id||null});
   await saveTransferHistory({direction:'send',status:'success',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:session?.remoteDevice?.id||null});
