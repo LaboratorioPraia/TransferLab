@@ -13,8 +13,6 @@ contextBridge.exposeInMainWorld('transferAPI', {
   transferDialog: payload => ipcRenderer.invoke('transfer-dialog', payload),
   cancelTransfer: id => ipcRenderer.invoke('cancel-transfer', id),
   onTransferCancel: callback => { ipcRenderer.removeAllListeners('transfer-cancel-request'); ipcRenderer.on('transfer-cancel-request', (_event, id) => callback(id)); },
-  cancelTransfer: id => ipcRenderer.invoke('cancel-transfer', id),
-  onTransferCancel: callback => { ipcRenderer.removeAllListeners('transfer-cancel-request'); ipcRenderer.on('transfer-cancel-request', (_event, id) => callback(id)); },
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: patch => ipcRenderer.invoke('save-settings', patch),
   trustDevice: (device, token) => ipcRenderer.invoke('trust-device', device, token),
