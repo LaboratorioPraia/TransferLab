@@ -100,7 +100,7 @@ async function connectToTarget(target,timeout=45000){
  if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.');try{stale.close();}catch{}}
  await waitForPeerOpen();current=attach(createOutgoingConnection(id));
  const found=await waitForRemote(id,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');
- selectSession(found);await waitForHelloAck(id,12000,found);return found;
+ try{selectSession(found);await waitForHelloAck(id,12000,found);return found;}catch(error){try{found.connection.close();}catch{}releaseConnection(found.connection,'A confirmação da sessão falhou; conexão descartada para nova tentativa.');throw error;}
 }
 async function waitForHelloAck(targetId,timeout=12000,session=sessions.get(String(targetId))){
  const started=Date.now();while(Date.now()-started<timeout){if(session?.lastHelloAckDeviceId===targetId)return true;await new Promise(resolve=>setTimeout(resolve,100));}
