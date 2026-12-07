@@ -21,7 +21,8 @@ on:
       - main
       - feature/transferlab-0.2.0-universal-ui-background
       - feature/transferlab-0.3.2-retry-history-updater
-      - fix/0.3.2-network-recovery-cancel\n      - fix/0.3.2-peerjs-reconnect-race
+      - fix/0.3.2-network-recovery-cancel
+      - fix/0.3.2-peerjs-reconnect-race
     tags:
       - 'v*'
 
