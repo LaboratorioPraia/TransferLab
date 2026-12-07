@@ -18,18 +18,24 @@ const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 3 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, knownDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 4 });
 async function readConfig() {
-  try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 3) { merged.deviceAliases = merged.deviceAliases || {}; merged.deviceReceiveFolders = merged.deviceReceiveFolders || {}; merged.settingsVersion = 3; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
+  try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 4) { merged.deviceAliases = merged.deviceAliases || {}; merged.deviceReceiveFolders = merged.deviceReceiveFolders || {}; const known = new Map((Array.isArray(merged.knownDevices) ? merged.knownDevices : []).filter(item => item?.id).map(item => [String(item.id), item])); for (const item of merged.trustedDevices || []) if (item?.id && !known.has(String(item.id))) known.set(String(item.id), { id: String(item.id), name: String(item.name || item.id), autoReconnect: true }); for (const [id, name] of Object.entries(merged.deviceAliases || {})) if (id && !known.has(id)) known.set(id, { id, name: String(name || id), autoReconnect: true }); for (const id of Object.keys(merged.peerTokens || {})) if (id && !known.has(id)) known.set(id, { id, name: id, autoReconnect: true }); if (merged.autoTargetPeerId && !known.has(String(merged.autoTargetPeerId))) known.set(String(merged.autoTargetPeerId), { id: String(merged.autoTargetPeerId), name: String(merged.autoTargetPeerId), autoReconnect: true }); merged.knownDevices = [...known.values()]; merged.settingsVersion = 4; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
   catch { const initial = defaults(); await fs.promises.mkdir(path.dirname(configPath()), { recursive: true }); await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8'); return initial; }
 }
-async function writeConfig(patch) {
-  const current = await readConfig();
-  const next = { ...current, ...patch };
-  await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
-  await fs.promises.writeFile(configPath(), JSON.stringify(next, null, 2), 'utf8');
-  return next;
+let configWriteQueue = Promise.resolve();
+function writeConfig(patch) {
+  const operation = configWriteQueue.then(async () => {
+    const current = await readConfig();
+    const next = { ...current, ...patch };
+    await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
+    await fs.promises.writeFile(configPath(), JSON.stringify(next, null, 2), 'utf8');
+    return next;
+  });
+  configWriteQueue = operation.catch(() => {});
+  return operation;
 }
+async function cleanupStalePartialFiles(cfg) { const folders = new Set([cfg?.receiveFolder, ...Object.values(cfg?.deviceReceiveFolders || {})].filter(Boolean)); for (const folder of folders) { try { const entries = await fs.promises.readdir(folder, { withFileTypes: true }); for (const entry of entries) { if (entry.isFile() && entry.name.includes('.transferlab-') && entry.name.endsWith('.part')) await fs.promises.rm(path.join(folder, entry.name), { force: true }); } } catch (error) { await appendLog({ level: 'warning', event: 'partial-cleanup-failed', details: { folder, message: error.message } }); } } }
 async function readHistory() {
   try {
     const parsed = JSON.parse(await fs.promises.readFile(historyFile(), 'utf8'));
@@ -135,16 +141,18 @@ function createWindow() {
 function showTransferDialog(payload) {
   const key = String(payload.transferId || (String(payload.direction || 'send') + ':' + String(payload.name || 'Arquivo'))).slice(0, 220);
   const safe = JSON.stringify({
+    transferId: String(payload.transferId || ''),
+    cancelable: !payload.done && !payload.failed,
     direction: payload.direction === 'receive' ? 'receive' : 'send',
     name: String(payload.name || 'Arquivo').slice(0, 180),
     detail: String(payload.detail || ''),
     percent: Math.max(0, Math.min(100, Number(payload.percent) || 0)),
     status: String(payload.status || 'Em andamento').slice(0, 100)
   }).replace(/</g, '\\u003c');
-  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#edf2f5;font-family:Segoe UI,Arial;color:#202b3a"><main style="margin:14px;padding:20px 22px;border-radius:20px;background:#f7f9fb;box-shadow:8px 8px 20px #d5dde3,-8px -8px 20px #fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:18px;font-weight:600;margin:12px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:18px"></div><div style="height:8px;border-radius:20px;background:#e2e7ed;overflow:hidden"><div id="bar" style="height:100%;width:0;background:linear-gradient(90deg,#3296ed,#3836f2);border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:11px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div></main><script>function update(p){document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;}window.update=update;update(${safe});</script></body></html>`;
+  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#edf2f5;font-family:Segoe UI,Arial;color:#202b3a"><main style="margin:14px;padding:20px 22px;border-radius:20px;background:#f7f9fb;box-shadow:8px 8px 20px #d5dde3,-8px -8px 20px #fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:18px;font-weight:600;margin:12px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:18px"></div><div style="height:8px;border-radius:20px;background:#e2e7ed;overflow:hidden"><div id="bar" style="height:100%;width:0;background:linear-gradient(90deg,#3296ed,#3836f2);border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:11px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div><div style="display:flex;justify-content:flex-end;margin-top:16px"><button id="cancel" style="border:0;border-radius:10px;padding:9px 15px;background:#fff0f0;color:#b54747;font:600 11px Segoe UI,Arial;cursor:pointer">Cancelar transferência</button></div></main><script>let currentTransferId='';function update(p){currentTransferId=p.transferId||'';document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;document.getElementById('cancel').style.display=p.cancelable?'inline-block':'none';}window.update=update;update(${safe});document.getElementById('cancel').onclick=()=>{document.getElementById('cancel').disabled=true;document.getElementById('cancel').textContent='Cancelando…';window.transferAPI.cancelTransfer(currentTransferId).catch(()=>{});};</script></body></html>`;
   let dialog = transferDialogs.get(key);
   if (!dialog || dialog.isDestroyed()) {
-    dialog = new BrowserWindow({ width: 470, height: 220, minWidth: 390, minHeight: 190, frame: true, resizable: false, movable: true, minimizable: true, maximizable: false, alwaysOnTop: false, show: false, backgroundColor: '#edf2f5', skipTaskbar: false, title: 'TransferLab · ' + (payload.direction === 'receive' ? 'Recebimento' : 'Envio'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    dialog = new BrowserWindow({ width: 470, height: 250, minWidth: 390, minHeight: 220, frame: true, resizable: false, movable: true, minimizable: true, maximizable: false, alwaysOnTop: false, show: false, backgroundColor: '#edf2f5', skipTaskbar: false, title: 'TransferLab · ' + (payload.direction === 'receive' ? 'Recebimento' : 'Envio'), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     transferDialogs.set(key, dialog);
     dialog.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
     dialog.once('ready-to-show', () => { if (!dialog.isDestroyed()) dialog.show(); });
@@ -165,6 +173,7 @@ if (!singleInstance) {
 } else {
 app.whenReady().then(async () => {
   const cfg = await readConfig();
+  await cleanupStalePartialFiles(cfg);
   await migrateHistoryFromLogs();
   app.setLoginItemSettings({ openAtLogin: cfg.autoStart !== false, args: ['--hidden'] });
   createWindow();
@@ -177,6 +186,7 @@ app.on('window-all-closed', () => {});
 
 ipcMain.handle('window-control', async (_e, action) => { if (!win) return false; if (action === 'minimize') win.minimize(); else if (action === 'hide') win.hide(); else if (action === 'close') win.hide(); return true; });
 ipcMain.handle('transfer-dialog', async (_e, payload) => { showTransferDialog(payload || {}); return true; });
+ipcMain.handle('cancel-transfer', async (_e, transferId) => { if (!win || win.isDestroyed() || !transferId) return false; win.webContents.send('transfer-cancel-request', String(transferId)); return true; });
 ipcMain.handle('history-list', async () => (await readHistory()).slice().reverse());
 ipcMain.handle('history-record', async (_e, entry) => {
   const safe = {
@@ -265,7 +275,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'monitorFolder', 'autoTargetPeerId', 'autoStart', 'deviceAliases', 'deviceReceiveFolders']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'monitorFolder', 'autoTargetPeerId', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'knownDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
   return c;
@@ -447,7 +457,7 @@ ipcMain.handle('save-finish', async (_e, filePath, finalPath, expectedSize, expe
   await fs.promises.rename(filePath, destination);
   return { ok: true, size: stat.size, path: destination };
 });
-ipcMain.handle('save-abort', async (_e, filePath) => { try { await fs.promises.unlink(filePath); return true; } catch { return false; } });
+ipcMain.handle('save-abort', async (_e, filePath) => { if (typeof filePath !== 'string' || !filePath.includes('.transferlab-') || !filePath.endsWith('.part')) return false; try { await fs.promises.rm(filePath, { force: true }); return true; } catch { return false; } });
 ipcMain.handle('open-path', async (_e, p) => shell.showItemInFolder(p));
 ipcMain.handle('diagnostic-self-test', async () => {
   const result = { tempWriteReadDelete: false, logWritable: false, userDataWritable: false };
