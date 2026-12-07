@@ -4,8 +4,8 @@ const CHUNK = 8 * 1024;
 window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64-json', acknowledgedChunks: true };
 const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
 let peer=null, conn=null, files=[], deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
-let transfers=0, autoQueue=Promise.resolve(), reconnectTimer=null, selectedSession=null;
-const sessions=new Map(), sessionByConnection=new WeakMap();
+let transfers=0, autoQueue=Promise.resolve(), reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
+const sessions=new Map(), sessionByConnection=new WeakMap(), autoReconnectPeers=new Set(), reconnectingTargets=new Set(), reconnectAttempts=new Map(), cancelledTransfers=new Set();
 const pendingAccept=new Map(), pendingComplete=new Map(), pendingChunk=new Map(), expectedSizes=new Map(), rejectionReasons=new Map();
 const $=id=>document.getElementById(id);
 const log=(level,event,details={})=>window.transferAPI.diagnosticLog({level,event,details}).catch(()=>false);
@@ -13,8 +13,8 @@ const toast=message=>{const el=$('toast');if(!el)return;el.textContent=message;e
 function fmt(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<u.length-1);return n.toFixed(1)+' '+u[i];}
 function row(name,size,direction,deviceName=''){const el=document.createElement('div');el.className='transferrow';el.innerHTML='<div class="fileicon">'+(direction==='send'?'↑':'↓')+'</div><div class="filemeta"><b></b><small></small><div class="bar"><i></i></div></div><span class="percent">0%</span>';el.querySelector('b').textContent=name;el.querySelector('small').textContent=fmt(size)+' · '+(deviceName?deviceName+' · ':'')+(direction==='send'?'Aguardando confirmação':'Recebendo');const host=$('activityList');host.classList.remove('empty');if(host.querySelector('.empty'))host.innerHTML='';host.appendChild(el);transfers++;$('transferCount').textContent=transfers+' itens';return{bar:el.querySelector('.bar i'),pct:el.querySelector('.percent'),meta:el.querySelector('small')};}
 function sessionFor(connection){return connection?sessionByConnection.get(connection)||null:null;}
-function selectSession(session){selectedSession=session||null;conn=session?.connection||null;remoteDevice=session?.remoteDevice||null;remoteAuthenticated=!!session?.authenticated;$('remoteDeviceLabel').textContent=session?.remoteDevice?session.remoteDevice.name+' · '+session.remoteDevice.id:'Nenhum dispositivo selecionado';setConnected(!!session?.connection?.open);renderFiles();renderSessions();}
-function setConnected(ok){const active=[...sessions.values()].filter(s=>s.connection.open&&s.remoteDevice).length;$('peerStatus').textContent=active?active+' dispositivo(s) conectado(s)':'Aguardando conexão';$('connectionState').textContent=ok?'Conexão ativa · '+(remoteDevice?.name||'identificando'):(peer?.open?'Disponível para conectar':'Aguardando sinalização')+(sessions.size?' · '+sessions.size+' sessão(ões)':'');$('sendBtn').disabled=!(ok&&selectedSession?.remoteDevice&&files.length);$('trustCurrentBtn').disabled=!(ok&&selectedSession?.remoteDevice);}
+function selectSession(session){selectedSession=session||null;conn=session?.connection||null;window.transferConnection=conn;remoteDevice=session?.remoteDevice||null;remoteAuthenticated=!!session?.authenticated;$('remoteDeviceLabel').textContent=session?.remoteDevice?session.remoteDevice.name+' · '+session.remoteDevice.id:'Nenhum dispositivo selecionado';setConnected(!!session?.connection?.open);renderFiles();renderSessions();}
+function setConnected(ok){const active=[...sessions.values()].filter(s=>s.connection.open&&s.remoteDevice&&s.health!=='lost').length;const reconnecting=[...autoReconnectPeers].filter(id=>!sessions.get(id)?.connection?.open).length;$('peerStatus').textContent=active?active+' dispositivo(s) conectado(s)'+(reconnecting?' · '+reconnecting+' reconectando':''):reconnecting?'Reconectando dispositivos…':'Aguardando conexão';$('connectionState').textContent=ok?'Conexão ativa · '+(remoteDevice?.name||'identificando'):(navigator.onLine?(peer?.open?'Disponível para conectar':'Reconectando sinalização'):'Sem conexão de rede')+(sessions.size?' · '+sessions.size+' sessão(ões)':'');$('sendBtn').disabled=!(ok&&selectedSession?.remoteDevice&&files.length);$('trustCurrentBtn').disabled=!(ok&&selectedSession?.remoteDevice);}
 function encodeBase64(value){const b=value instanceof ArrayBuffer?new Uint8Array(value):new Uint8Array(value.buffer||value,value.byteOffset||0,value.byteLength);let s='';for(let i=0;i<b.length;i+=0x6000)s+=String.fromCharCode(...b.subarray(i,i+0x6000));return btoa(s);}
 function decodeBase64(value){const s=atob(value),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b.buffer;}
 function waitFor(map,id,timeout=45000){return new Promise(resolve=>{const timer=setTimeout(()=>{map.delete(id);resolve(false);},timeout);map.set(id,value=>{clearTimeout(timer);map.delete(id);resolve(value);});});}
@@ -34,29 +34,32 @@ async function init(){
   await checkForUpdates(false);
   setInterval(()=>checkForUpdates(false),6*60*60*1000);
   peer=new Peer(deviceInfo.id,PEER_OPTIONS);window.transferPeer=peer;
-  peer.on('open',id=>{$('myId').textContent=id;$('connectionState').textContent='Disponível para conectar';log('info','peer-open',{peerId:id});});
+  peer.on('open',id=>{if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}peerReconnectDelay=2000;$('myId').textContent=id;$('connectionState').textContent='Disponível para conectar';log('info','peer-open',{peerId:id});for(const target of autoReconnectPeers)scheduleTargetReconnect(target,500);});
   peer.on('connection',connection=>{attach(connection);});
-  peer.on('error',error=>{console.error(error);$('connectionState').textContent='Falha no serviço: '+(error.type||'erro');log('error','peerjs-error',{type:error.type||null,message:error.message||String(error)});toast('Falha na sinalização: '+(error.type||error.message||'erro'));});
-  peer.on('disconnected',()=>{$('connectionState').textContent='Sinalização desconectada; tentando reconectar…';log('warning','peer-disconnected',{});for(const session of [...sessions.values()])if(!session.connection.open){const stale=session.connection;releaseConnection(stale,'A sinalização caiu antes da abertura do canal.');try{stale.close();}catch{}}if(peer&&!peer.destroyed&&!reconnectTimer)reconnectTimer=setTimeout(()=>{reconnectTimer=null;try{if(peer&&!peer.destroyed&&!peer.open)peer.reconnect();}catch(e){log('error','peer-reconnect-failed',{message:e.message});}},3000);});
-  peer.on('close',()=>{$('connectionState').textContent='Serviço de conexão encerrado';for(const session of [...sessions.values()])releaseConnection(session.connection,'O serviço de sinalização foi encerrado.');log('error','peer-closed',{});});
-  setTimeout(()=>{if(peer&&!peer.open&&!peer.destroyed){$('connectionState').textContent='Servidor não respondeu. Código permanente preservado; verifique internet/firewall.';log('warning','peer-open-timeout',{peerId:deviceInfo.id,server:'0.peerjs.com'});}},15000);
+  peer.on('error',error=>{console.error(error);$('connectionState').textContent='Falha no serviço: '+(error.type||'erro');log('error','peerjs-error',{type:error.type||null,message:error.message||String(error)});if(['network','socket-error','server-error'].includes(error.type))schedulePeerReconnect();toast('Falha na sinalização: '+(error.type||error.message||'erro'));});
+  peer.on('disconnected',()=>{$('connectionState').textContent='Sinalização desconectada; recuperando conexões…';log('warning','peer-disconnected',{sessions:sessions.size});for(const session of [...sessions.values()]){const stale=session.connection;try{stale.close();}catch{}releaseConnection(stale,'A sinalização foi perdida; sessão anterior descartada para recuperação segura.');}schedulePeerReconnect();});
+  peer.on('close',()=>{$('connectionState').textContent='Serviço de conexão encerrado';for(const session of [...sessions.values()]){try{session.connection.close();}catch{}releaseConnection(session.connection,'O serviço de sinalização foi encerrado.');}log('error','peer-closed',{});});
+  window.addEventListener('offline',()=>{log('warning','network-offline',{online:false});$('connectionState').textContent='Sem rede · aguardando retorno';for(const session of [...sessions.values()]){try{session.connection.close();}catch{}releaseConnection(session.connection,'A rede deste computador foi interrompida.');}});
+  window.addEventListener('online',()=>{log('info','network-online',{online:true});$('connectionState').textContent='Rede restabelecida · recuperando sinalização…';schedulePeerReconnect();for(const target of autoReconnectPeers)scheduleTargetReconnect(target,1200);});
+  setTimeout(()=>{if(peer&&!peer.open&&!peer.destroyed){$('connectionState').textContent='Servidor não respondeu. Código permanente preservado; verificando novamente…';log('warning','peer-open-timeout',{peerId:deviceInfo.id,server:'0.peerjs.com'});schedulePeerReconnect();}},15000);
   window.transferAPI.onFolderFileReady(file=>{autoQueue=autoQueue.then(()=>autoSendFileNow(file)).catch(e=>log('error','auto-queue-failed',{message:e.message}));});
   const watch=await window.transferAPI.startFolderWatch().catch(e=>({ok:false,reason:e.message}));
   if(!watch.ok&&settings.monitorFolder)log('warning','folder-watch-not-started',{reason:watch.reason||'unknown'});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
 function releaseConnection(connection,reason='Conexão encerrada.') {
- const session=sessionFor(connection);if(!session)return;
- clearTimeout(session.openTimer);clearTimeout(session.handshakeTimer);
+ const session=sessionFor(connection);if(!session||session.released)return;
+ session.released=true;session.health='lost';clearTimeout(session.openTimer);clearTimeout(session.handshakeTimer);clearInterval(session.heartbeatTimer);
  const remoteId=session.remoteDevice?.id||connection.peer||null;
- if(session.incoming){const current=session.incoming;session.incoming=null;window.transferAPI.saveAbort(current.path).catch(()=>{});saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:remoteId,error:reason,technical:'O canal foi encerrado antes da confirmação final.'}).catch(()=>{});}
- for(const id of session.transferIds){for(const map of [pendingAccept,pendingComplete])resolvePending(map,id,false);for(const [key] of pendingChunk)if(key.startsWith(id+':'))resolvePending(pendingChunk,key,false);}
+ if(session.incoming){const current=session.incoming;session.incoming=null;window.transferAPI.saveAbort(current.path).catch(()=>{});window.transferAPI.transferDialog({transferId:current.id,direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Conexão perdida · parcial descartado',failed:true}).catch(()=>{});saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:remoteId,error:reason,technical:'O canal foi encerrado antes da confirmação final; arquivo parcial removido.'}).catch(()=>{});}
+ for(const id of session.transferIds){cancelledTransfers.add(id);for(const map of [pendingAccept,pendingComplete])resolvePending(map,id,false);for(const [key] of pendingChunk)if(key.startsWith(id+':'))resolvePending(pendingChunk,key,false);}
  session.transferIds.clear();if(sessions.get(String(connection.peer))===session)sessions.delete(String(connection.peer));
- if(selectedSession===session){const next=[...sessions.values()].find(x=>x.connection.open&&x.remoteDevice)||null;selectSession(next);}else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
+ if(selectedSession===session){const next=[...sessions.values()].find(x=>x.connection.open&&x.remoteDevice&&x.health!=='lost')||null;selectSession(next);}else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
  log('warning','connection-session-released',{peer:remoteId,reason});
+ if(remoteId&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId),2500);
 }
 function attach(connection){
- const key=String(connection.peer),existing=sessions.get(key);
+ const key=String(connection.peer),existing=sessions.get(key);autoReconnectPeers.add(key);
  if(existing&&existing.connection!==connection&&(existing.connection.open||existing.connection.opening)){
   const preferredInitiator=String(deviceInfo.id).localeCompare(String(connection.peer))<=0?String(deviceInfo.id):String(connection.peer);
   const existingInitiator=String(existing.connection.__transferLabInitiatorId||existing.connection.metadata?.initiatorId||connection.peer);
@@ -64,72 +67,84 @@ function attach(connection){
   if(existingInitiator===preferredInitiator||newInitiator!==preferredInitiator){try{connection.close();}catch{}return existing;}
   releaseConnection(existing.connection,'Sessão duplicada substituída pela conexão iniciada pelo dispositivo prioritário.');try{existing.connection.close();}catch{}
  }
- const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null};
+ const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null,heartbeatTimer:null,lastPongAt:0,health:'connecting',released:false};
  sessionByConnection.set(connection,session);sessions.set(key,session);
  if(!selectedSession)selectSession(session);else renderSessions();
  let opened=false;
- const onOpen=()=>{if(opened)return;opened=true;clearTimeout(session.openTimer);session.handshakeTimer=setTimeout(()=>{if(!session.remoteDevice){log('error','remote-handshake-timeout',{peer:connection.peer,timeoutMs:20000});try{connection.close();}catch{}releaseConnection(connection,'O destino abriu o canal, mas não concluiu a identificação.');}},20000);if(selectedSession===session)selectSession(session);else setConnected(!!selectedSession?.connection?.open);sendHello(connection);};
+ const onOpen=()=>{if(opened)return;opened=true;session.health='connected';session.lastPongAt=Date.now();clearTimeout(session.openTimer);session.handshakeTimer=setTimeout(()=>{if(!session.remoteDevice){log('error','remote-handshake-timeout',{peer:connection.peer,timeoutMs:20000});try{connection.close();}catch{}releaseConnection(connection,'O destino abriu o canal, mas não concluiu a identificação.');}},20000);session.heartbeatTimer=setInterval(()=>{if(!connection.open){releaseConnection(connection,'Canal de dados fechado.');return;}if(Date.now()-session.lastPongAt>22000){log('warning','heartbeat-timeout',{peer:connection.peer,ageMs:Date.now()-session.lastPongAt});try{connection.close();}catch{}releaseConnection(connection,'O dispositivo deixou de responder ao monitoramento da conexão.');return;}try{safeSend(connection,{type:'heartbeat',sentAt:Date.now()});}catch(e){try{connection.close();}catch{}releaseConnection(connection,'Falha ao verificar a conexão: '+e.message);}},5000);if(selectedSession===session)selectSession(session);else setConnected(!!selectedSession?.connection?.open);sendHello(connection);};
  connection.on('open',onOpen);if(connection.open)setTimeout(onOpen,0);
  session.openTimer=setTimeout(()=>{if(!opened){log('error','connection-open-timeout',{peer:connection.peer,timeoutMs:30000});try{connection.close();}catch{}releaseConnection(connection,'Tempo limite ao abrir o canal.');}},30000);
- connection.on('data',data=>{session.queue=session.queue.then(()=>handleData(data,connection)).catch(async e=>{console.error(e);await log('error','receive-handler-failed',{peer:connection.peer,message:e.message,stack:e.stack});try{safeSend(connection,{type:'file-reject',id:session.incoming?.id||data?.id,reason:'receiver-error'});}catch{}if(session.incoming){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:e.message,technical:e.stack||e.message});}toast('Erro no recebimento: '+e.message);});});
+ connection.on('data',data=>{if(data?.type==='heartbeat'){session.lastPongAt=Date.now();try{safeSend(connection,{type:'heartbeat-ack',sentAt:data.sentAt});}catch{}return;}if(data?.type==='heartbeat-ack'){session.lastPongAt=Date.now();return;}session.queue=session.queue.then(()=>handleData(data,connection)).catch(async e=>{console.error(e);await log('error','receive-handler-failed',{peer:connection.peer,message:e.message,stack:e.stack});try{safeSend(connection,{type:'file-reject',id:session.incoming?.id||data?.id,reason:'receiver-error'});}catch{}if(session.incoming){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:e.message,technical:e.stack||e.message});}toast('Erro no recebimento: '+e.message);});});
  connection.on('close',()=>releaseConnection(connection,'A conexão foi encerrada.'));
  connection.on('error',error=>{log('error','data-connection-error',{message:error.message||String(error),peer:connection.peer});try{connection.close();}catch{}releaseConnection(connection,'Erro no canal de dados.');});
  return session;
 }
-async function waitForPeerOpen(timeout=30000){
- const started=Date.now();
- while(Date.now()-started<timeout){if(peer?.open&&!peer.destroyed)return true;if(!peer||peer.destroyed)throw new Error('O serviço de conexão foi encerrado.');await new Promise(resolve=>setTimeout(resolve,250));}
- throw new Error('O servidor de sinalização não voltou a ficar disponível após a queda de rede.');
+function schedulePeerReconnect(){
+ if(!peer||peer.destroyed||peer.open||reconnectTimer||!navigator.onLine)return;
+ const delay=peerReconnectDelay;peerReconnectDelay=Math.min(30000,Math.round(peerReconnectDelay*1.7));
+ reconnectTimer=setTimeout(()=>{reconnectTimer=null;if(!peer||peer.destroyed||peer.open||!navigator.onLine)return;try{peer.reconnect();log('info','peer-reconnect-attempt',{delay});}catch(e){log('warning','peer-reconnect-failed',{message:e.message});}if(!peer.open)schedulePeerReconnect();},delay);
+}
+function scheduleTargetReconnect(target,delay=2500){
+ const id=String(target);if(!id||id===deviceInfo?.id||!autoReconnectPeers.has(id)||!navigator.onLine||reconnectingTargets.has(id))return;
+ reconnectingTargets.add(id);setTimeout(async()=>{reconnectingTargets.delete(id);if(!autoReconnectPeers.has(id)||!navigator.onLine)return;const current=sessions.get(id);if(current?.connection?.open&&current.remoteDevice?.id===id&&current.health==='connected'&&Date.now()-(current.lastPongAt||0)<22000)return;try{await connectToTarget(id,20000);reconnectAttempts.delete(id);log('info','peer-session-restored',{peer:id});}catch(e){const attempt=(reconnectAttempts.get(id)||0)+1;reconnectAttempts.set(id,attempt);log('warning','peer-session-reconnect-failed',{peer:id,attempt,message:e.message});scheduleTargetReconnect(id,Math.min(30000,1500*Math.pow(1.7,Math.min(attempt,8))));}},Math.max(250,delay));
+}
+async function waitForPeerOpen(timeout=45000){
+ const started=Date.now();let nextAttempt=0;
+ while(Date.now()-started<timeout){if(peer?.open&&!peer.destroyed)return true;if(!peer||peer.destroyed)throw new Error('O serviço de conexão foi encerrado.');if(Date.now()>=nextAttempt){schedulePeerReconnect();nextAttempt=Date.now()+4000;}await new Promise(resolve=>setTimeout(resolve,250));}
+ throw new Error('O servidor de sinalização não voltou a ficar disponível. O TransferLab continuará tentando automaticamente.');
 }
 async function connectToTarget(target,timeout=45000){
- const current=sessions.get(String(target));if(current?.connection?.open&&current.remoteDevice?.id===target){selectSession(current);return current;}
- await waitForPeerOpen();const session=current||attach(createOutgoingConnection(target));
- const found=await waitForRemote(target,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');
- selectSession(found);await waitForHelloAck(target,12000,found);return found;
+ const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);
+ let current=sessions.get(id);
+ if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.health==='connected'&&Date.now()-(current.lastPongAt||0)<22000){selectSession(current);return current;}
+ if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.');try{stale.close();}catch{}}
+ await waitForPeerOpen();current=attach(createOutgoingConnection(id));
+ const found=await waitForRemote(id,timeout);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');
+ selectSession(found);await waitForHelloAck(id,12000,found);return found;
 }
 async function waitForHelloAck(targetId,timeout=12000,session=sessions.get(String(targetId))){
  const started=Date.now();while(Date.now()-started<timeout){if(session?.lastHelloAckDeviceId===targetId)return true;await new Promise(resolve=>setTimeout(resolve,100));}
  throw new Error('O canal abriu, mas o destino não confirmou a comunicação de retorno.');
 }
-$('connectBtn').onclick=()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(!peer?.open)return toast('Servidor de sinalização ainda não está disponível. O código local continua válido.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');try{const current=sessions.get(id);if(current){selectSession(current);if(current.remoteDevice)return toast('Este dispositivo já está conectado.');}else{attach(createOutgoingConnection(id));}log('info','outgoing-connection-started',{targetPeerId:id});}catch(e){log('error','connect-start-failed',{message:e.message});toast('Não foi possível conectar: '+e.message);}};
+$('connectBtn').onclick=async()=>{const id=$('remoteId').value.trim();if(!id)return toast('Informe o código permanente do destino.');if(id===deviceInfo.id)return toast('Este é o código deste computador.');const button=$('connectBtn');button.disabled=true;button.textContent='Conectando…';try{const session=await connectToTarget(id,45000);selectSession(session);toast('Conexão estabelecida com '+(session.remoteDevice?.name||id)+'.');}catch(e){log('error','connect-start-failed',{targetPeerId:id,message:e.message});toast('Não foi possível conectar: '+e.message);}finally{button.disabled=false;button.textContent='Conectar';}};
 $('chooseFiles').onclick=async()=>{files=await window.transferAPI.pickFiles();renderFiles();};
 function renderFiles(){$('selectedFiles').textContent=files.length?files.map(f=>f.name+' ('+fmt(f.size)+')').join(' · '):'';$('sendBtn').disabled=!(selectedSession?.connection?.open&&selectedSession?.remoteDevice&&files.length);}
 $('sendBtn').onclick=async()=>{const session=selectedSession;if(!session?.connection?.open||!session.remoteDevice)return toast('Selecione um computador conectado na aba Dispositivos.');const sourceList=files;const batch=sourceList.slice();if(!batch.length)return;$('sendBtn').disabled=true;try{for(const file of batch)await sendFile(file,session.connection);if(files===sourceList)files=[];renderFiles();}catch(e){console.error(e);await log('error','transfer-failed',{peer:session.remoteDevice?.id,message:e.message,stack:e.stack});toast('Transferência interrompida: '+e.message);}finally{renderFiles();}};
 async function sendFile(file,connection){
- const session=sessionFor(connection);if(!connection?.open||!session?.remoteDevice)throw new Error('Conexão indisponível.');
+ const session=sessionFor(connection);if(!connection?.open||!session?.remoteDevice||session.health==='lost')throw new Error('Conexão indisponível.');
  const id=crypto.randomUUID(),ui=row(file.name,file.size,'send',session.remoteDevice.name);session.transferIds.add(id);
  expectedSizes.set(id,file.size);
  window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size)+' · '+session.remoteDevice.name,percent:0,status:'Verificando arquivo'}).catch(()=>{});
  try{
-  const sha256=await window.transferAPI.hashFile(file.path,{size:file.size,mtimeMs:file.mtimeMs});
+  const sha256=await window.transferAPI.hashFile(file.path,{size:file.size,mtimeMs:file.mtimeMs});if(cancelledTransfers.has(id))throw new Error('Transferência cancelada pelo usuário.');
   const accepted=waitFor(pendingAccept,id,90000);
   safeSend(connection,{type:'file-start',protocol:4,id,name:file.name,size:file.size});
-  if(!(await accepted)){const reason=rejectionReasons.get(id);rejectionReasons.delete(id);throw new Error(reason?'O receptor recusou o arquivo: '+reason:'O receptor não confirmou o início do arquivo em 90 segundos.');}
+  if(!(await accepted)){const reason=rejectionReasons.get(id);rejectionReasons.delete(id);throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':reason?'O receptor recusou o arquivo: '+reason:'O receptor não confirmou o início do arquivo em 90 segundos.');}
   let offset=0;
   while(offset<file.size){
    if(!connection.open)throw new Error('Conexão perdida durante o envio.');
    const length=Math.min(CHUNK,file.size-offset);
-   const chunk=await window.transferAPI.readChunk(file.path,offset,length,{size:file.size,mtimeMs:file.mtimeMs});
+   const chunk=await window.transferAPI.readChunk(file.path,offset,length,{size:file.size,mtimeMs:file.mtimeMs});if(cancelledTransfers.has(id))throw new Error('Transferência cancelada pelo usuário.');
    if(!chunk?.byteLength)throw new Error('Falha ao ler arquivo de origem em '+offset+' bytes.');
    const key=id+':'+offset,ack=waitFor(pendingChunk,key,45000);
    safeSend(connection,{type:'file-chunk',protocol:4,id,offset,data:encodeBase64(chunk)});
-   if(!(await ack))throw new Error('O receptor não confirmou o bloco iniciado em '+offset+' bytes.');
+   if(!(await ack))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':'O receptor não confirmou o bloco iniciado em '+offset+' bytes.');
    offset+=chunk.byteLength;
    const pct=file.size?Math.floor(offset/file.size*100):100;
    ui.bar.style.width=pct+'%';ui.pct.textContent=pct+'%';ui.meta.textContent=fmt(file.size)+' · Blocos gravados e confirmados';window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:pct,status:'Enviando com verificação de integridade'}).catch(()=>{});
   }
   const completed=waitFor(pendingComplete,id,90000);
   safeSend(connection,{type:'file-end',protocol:4,id,sha256});
-  if(!(await completed))throw new Error('O receptor não confirmou a gravação final; arquivo não será considerado enviado.');
+  if(!(await completed))throw new Error(cancelledTransfers.has(id)?'Transferência cancelada pelo usuário.':'O receptor não confirmou a gravação final; arquivo não será considerado enviado.');
   ui.bar.style.width='100%';ui.pct.textContent='100%';ui.meta.textContent=fmt(file.size)+' · Recebimento confirmado pelo destino';window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:100,status:'Enviado e validado',done:true}).catch(()=>{});
   await log('info','transfer-sent-confirmed',{name:file.name,size:file.size,remoteDeviceId:session.remoteDevice?.id||null});
   await saveTransferHistory({direction:'send',status:'success',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:session?.remoteDevice?.id||null});
  }catch(error){
   if(connection?.open){try{safeSend(connection,{type:'file-abort',protocol:4,id,reason:String(error.message||error).slice(0,300)});}catch{}}
-  ui.pct.textContent='Falha';ui.meta.textContent=fmt(file.size)+' · Envio interrompido';await saveTransferHistory({direction:'send',status:'failed',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:session?.remoteDevice?.id||null,error:error.message,technical:error.stack||error.message});window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:0,status:error.message||'Falha no envio',failed:true}).catch(()=>{});
+  const wasCancelled=cancelledTransfers.has(id);ui.pct.textContent=wasCancelled?'Cancelado':'Falha';ui.meta.textContent=fmt(file.size)+' · '+(wasCancelled?'Envio cancelado':'Envio interrompido');await saveTransferHistory({direction:'send',status:'failed',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:session?.remoteDevice?.id||null,error:wasCancelled?'Cancelado pelo usuário':error.message,technical:error.stack||error.message});window.transferAPI.transferDialog({transferId:id,direction:'send',name:file.name,detail:fmt(file.size),percent:0,status:wasCancelled?'Transferência cancelada':error.message||'Falha no envio',failed:true}).catch(()=>{});
   throw error;
  }finally{
-  expectedSizes.delete(id);rejectionReasons.delete(id);session.transferIds.delete(id);
+  expectedSizes.delete(id);rejectionReasons.delete(id);session.transferIds.delete(id);cancelledTransfers.delete(id);
   for(const map of [pendingAccept,pendingComplete]){const resolve=map.get(id);if(resolve)resolve(false);}
   for(const [key,resolve] of pendingChunk){if(key.startsWith(id+':'))resolve(false);}
  }
@@ -157,7 +172,8 @@ async function handleData(data,connection){
   if(typeof data.receiverId==='string'&&typeof data.token==='string'){await window.transferAPI.storePeerToken(data.receiverId,data.token);settings=await window.transferAPI.getSettings();toast('Autorização segura salva para o destino.');}return;
  }
  if(data.type==='file-abort'){
-  if(session.incoming&&data.id===session.incoming.id){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Remetente interrompeu o envio';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'O remetente interrompeu a transferência.',technical:String(data.reason||'unknown')});}
+  if(session.incoming&&data.id===session.incoming.id){const current=session.incoming;session.incoming=null;await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Remetente interrompeu o envio';window.transferAPI.transferDialog({transferId:current.id,direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Transferência cancelada · parcial removido',failed:true}).catch(()=>{});await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'O remetente interrompeu a transferência.',technical:String(data.reason||'unknown')});}
+  if(session.transferIds.has(data.id)){cancelledTransfers.add(data.id);rejectionReasons.set(data.id,String(data.reason||'cancelled'));resolvePending(pendingAccept,data.id,false);resolvePending(pendingComplete,data.id,false);for(const [key] of pendingChunk)if(key.startsWith(data.id+':'))resolvePending(pendingChunk,key,false);}
   return;
  }
  if(data.type==='file-start'){
@@ -200,6 +216,8 @@ async function handleData(data,connection){
 async function waitForRemote(targetId,timeout=45000){
  const started=Date.now();while(Date.now()-started<timeout){const session=sessions.get(String(targetId));if(session?.connection?.open&&session.remoteDevice?.id===targetId)return session;await new Promise(resolve=>setTimeout(resolve,250));}throw new Error('O destino não concluiu a identificação dentro do prazo.');
 }
+async function cancelTransferById(transferId){const id=String(transferId||'');if(!id)return;for(const session of sessions.values()){if(session.incoming?.id===id){const current=session.incoming;session.incoming=null;try{safeSend(session.connection,{type:'file-abort',protocol:4,id,reason:'cancelled-by-recipient'});}catch{}await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Recebimento cancelado';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'Cancelado pelo usuário no computador receptor.',technical:'O arquivo parcial foi removido.'});window.transferAPI.transferDialog({transferId:id,direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Recebimento cancelado · parcial removido',failed:true}).catch(()=>{});return;}if(session.transferIds.has(id)){cancelledTransfers.add(id);try{safeSend(session.connection,{type:'file-abort',protocol:4,id,reason:'cancelled-by-sender'});}catch{}resolvePending(pendingAccept,id,false);resolvePending(pendingComplete,id,false);for(const [key] of pendingChunk)if(key.startsWith(id+':'))resolvePending(pendingChunk,key,false);return;}}}
+window.transferAPI.onTransferCancel(id=>{cancelTransferById(id).catch(e=>log('error','transfer-cancel-failed',{id,message:e.message}));});
 function explainTransferError(message) {
  const value=String(message||'Falha desconhecida');
  if(/receptor recusou.*busy/i.test(value))return 'O computador de destino está ocupado recebendo outro arquivo. Aguarde e tente novamente.';
@@ -307,13 +325,13 @@ function renderSessions(){
  for(const session of list){
   const card=document.createElement('div');card.className='device-card'+(session===selectedSession?' selected':'');
   const info=document.createElement('div');info.className='device-info';const title=document.createElement('b');title.textContent=session.remoteDevice?.name||'Identificando dispositivo…';
-  const sub=document.createElement('small');sub.textContent=(session.remoteDevice?.id||session.connection.peer)+' · '+(session.connection.open?(session.remoteDevice?'Conectado':'Identificando'):'Conectando');info.append(title,sub);
+  const sub=document.createElement('small');sub.textContent=(session.remoteDevice?.id||session.connection.peer)+' · '+(session.health==='lost'?'Desconectado':session.connection.open?(session.remoteDevice?'Conectado · monitorado':'Identificando'):'Conectando');info.append(title,sub);
   const actions=document.createElement('div');actions.className='device-actions';
   const use=document.createElement('button');use.className='secondary';use.textContent=session===selectedSession?'Selecionado':'Selecionar';use.onclick=()=>selectSession(session);
   const rename=document.createElement('button');rename.className='secondary';rename.textContent='Renomear';rename.onclick=async()=>{if(!session.remoteDevice)return;const name=prompt('Nome para identificar este computador:',session.remoteDevice.name);if(name===null)return;const clean=name.trim().slice(0,80);if(!clean)return toast('Informe um nome válido.');settings.deviceAliases=settings.deviceAliases||{};settings.deviceAliases[session.remoteDevice.id]=clean;settings=await window.transferAPI.saveSettings({deviceAliases:settings.deviceAliases});session.remoteDevice.name=clean;renderSessions();};
   const folder=document.createElement('button');folder.className='secondary';folder.textContent='Pasta exclusiva';folder.onclick=async()=>{if(!session.remoteDevice)return;const path=await window.transferAPI.pickFolder();if(!path)return;settings.deviceReceiveFolders=settings.deviceReceiveFolders||{};settings.deviceReceiveFolders[session.remoteDevice.id]=path;settings=await window.transferAPI.saveSettings({deviceReceiveFolders:settings.deviceReceiveFolders});toast('Pasta exclusiva definida para '+session.remoteDevice.name+'.');renderSessions();};
   const useDefault=document.createElement('button');useDefault.className='secondary';useDefault.textContent='Usar pasta padrão';useDefault.onclick=async()=>{if(!session.remoteDevice)return;settings.deviceReceiveFolders=settings.deviceReceiveFolders||{};delete settings.deviceReceiveFolders[session.remoteDevice.id];settings=await window.transferAPI.saveSettings({deviceReceiveFolders:settings.deviceReceiveFolders});toast(session.remoteDevice.name+' usará a pasta padrão.');renderSessions();};
-  const disconnect=document.createElement('button');disconnect.className='secondary';disconnect.textContent='Desconectar';disconnect.onclick=()=>{try{session.connection.close();}catch{}releaseConnection(session.connection,'Desconectado pelo usuário.');};
+  const disconnect=document.createElement('button');disconnect.className='secondary';disconnect.textContent='Desconectar';disconnect.onclick=()=>{const id=String(session.remoteDevice?.id||session.connection.peer);autoReconnectPeers.delete(id);reconnectAttempts.delete(id);try{session.connection.close();}catch{}releaseConnection(session.connection,'Desconectado pelo usuário.');toast('Dispositivo desconectado. A reconexão automática foi pausada.');};
   const folderLabel=document.createElement('small');folderLabel.className='device-folder';folderLabel.textContent=(settings?.deviceReceiveFolders||{})[session.remoteDevice?.id]||('Padrão: '+(settings?.receiveFolder||'Downloads/TransferLab'));
   actions.append(use,rename,folder,useDefault,disconnect);card.append(info,folderLabel,actions);host.append(card);
  }
