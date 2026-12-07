@@ -97,7 +97,7 @@ async function waitForPeerOpen(timeout=45000){
  throw new Error('O servidor de sinalização não voltou a ficar disponível. O TransferLab continuará tentando automaticamente.');
 }
 async function connectToTarget(target,timeout=45000){
- const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);await rememberPeer(id,id,true).catch(e=>log('warning','remember-peer-failed',{peer:id,message:e.message}));
+ const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);const rememberedName=settings?.deviceAliases?.[id]||(settings?.knownDevices||[]).find(item=>item.id===id)?.name||id;await rememberPeer(id,rememberedName,true).catch(e=>log('warning','remember-peer-failed',{peer:id,message:e.message}));
  let current=sessions.get(id);
  if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.lastHelloAckDeviceId===id&&(current.remoteCapabilities?.includes('heartbeat-v1')?Date.now()-(current.lastPongAt||0)<22000:current.health==='connected')){if(peer?.open)current.health='connected';selectSession(current);return current;}
  if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.');try{stale.close();}catch{}}
