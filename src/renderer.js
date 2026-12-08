@@ -224,7 +224,8 @@ async function waitForRemote(targetId,timeout=45000,initialSession=null){
   if(session&&!session.released&&session.connection?.open&&session.remoteDevice?.id===id)return session;
   if(session!==lastSession){lastSession=session;if(session)log('info','connection-candidate-changed',{peer:id,open:!!session.connection?.open,identified:session.remoteDevice?.id===id,health:session.health});}
   const initialClosed=!!(initialSession&&(initialSession.released||!initialSession.connection?.open));
-  const hasReplacement=!!(session&&session!==initialSession&&!session.released);\n  const noLiveReplacement=!hasReplacement&&(!session||session===initialSession||session.released);
+  const hasReplacement=!!(session&&session!==initialSession&&!session.released);
+  const noLiveReplacement=!hasReplacement&&(!session||session===initialSession||session.released);
   if(initialClosed&&noLiveReplacement){
    if(closedSince===null)closedSince=Date.now();
    // Simultaneous reconnects may close the first channel just before the winning inbound channel is attached.
