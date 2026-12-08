@@ -1,4 +1,4 @@
-# TransferLab 0.3.1 — recuperação de rede e cancelamento de transferências
+# TransferLab 0.3.2 — estabilidade de reconexão PeerJS
 
 Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
 
@@ -13,7 +13,7 @@ Aplicativo Windows para transferência de arquivos entre computadores usando Pee
 - Diálogo de escolha do local de recebimento independente da janela principal, evitando que uma janela oculta impeça a confirmação do início do arquivo.
 - Logs explícitos de abertura e fechamento do diálogo de recebimento para facilitar o diagnóstico.
 
-## Estabilidade 0.3.1
+## Estabilidade 0.3.2
 - Monitoramento periódico de cada canal entre versões que anunciam a capacidade `heartbeat-v1` (sinal a cada 5 segundos; sessão considerada sem resposta após 22 segundos).
 - Ao perder a sinalização PeerJS, descarta sessões antigas, reconecta a sinalização com espera progressiva e tenta restabelecer automaticamente os dispositivos conhecidos.
 - Ao recuperar a rede local, inicia novamente a sinalização e a reconexão dos dispositivos que estavam conectados.
@@ -23,6 +23,11 @@ Aplicativo Windows para transferência de arquivos entre computadores usando Pee
 - Diálogos de envio e recebimento oferecem Cancelar transferência. O cancelamento informa o outro lado, interrompe a fila de blocos e apaga o arquivo parcial.
 - Na inicialização, remove arquivos parciais abandonados do TransferLab nas pastas de recebimento configuradas.
 - Compatibilidade: heartbeat é negociado por capacidade; clientes anteriores que não anunciam esse recurso não são desconectados por ausência de resposta ao heartbeat. Para cancelamento iniciado pelo receptor, também é enviado o comando de rejeição compatível com clientes anteriores.
+
+## Correção de reconexão simultânea 0.3.2
+- Durante a recuperação de rede, os dois computadores podem iniciar uma conexão ao mesmo tempo. A conexão determinística escolhida pode substituir a primeira tentativa; a versão anterior encerrava a espera ao observar o fechamento inicial e, no tratamento de erro, podia fechar também a sessão substituta.
+- A espera agora acompanha a sessão substituta por até 6 segundos após o primeiro fechamento, retorna o canal identificado e só encerra a conexão que pertence à tentativa que falhou. Uma sessão inbound vencedora não é mais descartada por causa do fechamento da tentativa outbound.
+- Logs adicionais registram a troca de candidato de conexão e quando uma sessão substituta é preservada.
 
 ## Estabilidade e integridade
 - Protocolo PeerJS v4, transferência em blocos confirmados e validação SHA-256 antes de publicar o arquivo final.
