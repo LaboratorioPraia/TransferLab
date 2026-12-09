@@ -379,15 +379,27 @@ async function dispatchMonitoredFile(entry, fileName) {
   }
 }
 ipcMain.handle('start-device-folder-watches', async () => {
-  await stopDeviceFolderWatchers();
   const c = await readConfig();
+  const desired = new Map(Object.entries(c.deviceTransferRules || {}).filter(([targetId, rule]) => !!targetId && !!String(rule?.monitorFolder || '').trim()).map(([targetId, rule]) => [String(targetId), path.resolve(String(rule.monitorFolder).trim())]));
   const results = [];
-  for (const [targetId, rule] of Object.entries(c.deviceTransferRules || {})) {
-    const folder = String(rule?.monitorFolder || '').trim();
-    if (!targetId || !folder) continue;
+  for (const [targetId, entry] of [...deviceFolderWatchers]) {
+    const nextFolder = desired.get(targetId);
+    if (nextFolder && nextFolder === entry.folder && entry.active) {
+      desired.delete(targetId);
+      results.push({ targetId, ok: true, folder: entry.folder, retained: true });
+      continue;
+    }
+    entry.active = false;
+    try { entry.watcher?.close(); } catch {}
+    clearInterval(entry.poll);
+    deviceFolderWatchers.delete(targetId);
+    for (const key of [...watchPending]) if (key.startsWith(targetId + '|' + entry.watchToken + '|')) watchPending.delete(key);
+    desired.delete(targetId);
+  }
+  for (const [targetId, folder] of desired) {
     try {
       await fs.promises.access(folder, fs.constants.R_OK);
-      const entry = { targetId: String(targetId), watchToken: crypto.randomUUID(), folder: path.resolve(folder), watcher: null, poll: null, active: true };
+      const entry = { targetId, watchToken: crypto.randomUUID(), folder, watcher: null, poll: null, active: true };
       const baseline = await fs.promises.readdir(entry.folder, { withFileTypes: true });
       for (const item of baseline) if (item.isFile()) {
         const full = path.join(entry.folder, item.name);
@@ -413,15 +425,15 @@ ipcMain.handle('start-device-folder-watches', async () => {
         }
       }, 10000);
       entry.poll.unref?.();
-      deviceFolderWatchers.set(String(targetId), entry);
-      results.push({ targetId: String(targetId), ok: true, folder: entry.folder });
-      await appendLog({ level: 'info', event: 'device-folder-watch-started', details: { targetId: String(targetId), folder: entry.folder } });
+      deviceFolderWatchers.set(targetId, entry);
+      results.push({ targetId, ok: true, folder: entry.folder });
+      await appendLog({ level: 'info', event: 'device-folder-watch-started', details: { targetId, folder: entry.folder } });
     } catch (error) {
-      results.push({ targetId: String(targetId), ok: false, reason: error.message });
-      await appendLog({ level: 'warning', event: 'device-folder-watch-not-started', details: { targetId: String(targetId), folder, message: error.message } });
+      results.push({ targetId, ok: false, reason: error.message });
+      await appendLog({ level: 'warning', event: 'device-folder-watch-not-started', details: { targetId, folder, message: error.message } });
     }
   }
-  return { ok: results.every(item => item.ok), active: results.filter(item => item.ok).length, results };
+  return { ok: results.every(item => item.ok), active: deviceFolderWatchers.size, results };
 });
 ipcMain.handle('folder-file-result', async (_e, file, success) => {
   if (!file || typeof file.path !== 'string') return false;
