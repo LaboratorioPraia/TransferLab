@@ -24,6 +24,7 @@ on:
       - fix/0.3.2-network-recovery-cancel
       - fix/0.3.2-peerjs-reconnect-race
       - fix/0.4.0-renderer-startup
+      - feature/0.4.0-clean-ui-per-device-folders
     tags:
       - 'v*'
 
