@@ -156,7 +156,7 @@ function createTray() {
   tray.on('double-click', () => { if (win) { win.show(); win.focus(); } });
 }
 function createWindow() {
-  win = new BrowserWindow({ width: 1180, height: 820, minWidth: 900, minHeight: 640, backgroundColor: '#edf2f5', show: false, frame: false,
+  win = new BrowserWindow({ width: 1180, height: 820, minWidth: 900, minHeight: 640, backgroundColor: '#f6f7f9', show: false, frame: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.setMenu(null);
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -175,7 +175,7 @@ function showTransferDialog(payload) {
     percent: Math.max(0, Math.min(100, Number(payload.percent) || 0)),
     status: String(payload.status || 'Em andamento').slice(0, 100)
   }).replace(/</g, '\\u003c');
-  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#edf2f5;font-family:Segoe UI,Arial;color:#202b3a"><main style="margin:14px;padding:20px 22px;border-radius:20px;background:#f7f9fb;box-shadow:8px 8px 20px #d5dde3,-8px -8px 20px #fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:18px;font-weight:600;margin:12px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:18px"></div><div style="height:8px;border-radius:20px;background:#e2e7ed;overflow:hidden"><div id="bar" style="height:100%;width:0;background:linear-gradient(90deg,#3296ed,#3836f2);border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:11px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div><div style="display:flex;justify-content:flex-end;margin-top:16px"><button id="cancel" style="border:0;border-radius:10px;padding:9px 15px;background:#fff0f0;color:#b54747;font:600 11px Segoe UI,Arial;cursor:pointer">Cancelar transferência</button></div></main><script>let currentTransferId='';function update(p){currentTransferId=p.transferId||'';document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;document.getElementById('cancel').style.display=p.cancelable?'inline-block':'none';}window.update=update;update(${safe});document.getElementById('cancel').onclick=()=>{document.getElementById('cancel').disabled=true;document.getElementById('cancel').textContent='Cancelando…';window.transferAPI.cancelTransfer(currentTransferId).catch(()=>{});};</script></body></html>`;
+  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><body style="margin:0;background:#f6f7f9;font-family:Inter,Segoe UI,Arial,sans-serif;color:#202938"><main style="margin:12px;padding:20px 22px;border:1px solid #e7eaf0;border-radius:18px;background:#fff"><div style="font-size:10px;letter-spacing:2px;color:#8c9aaa">TRANSFERLAB · <span id="direction"></span></div><h2 id="name" style="font-size:18px;font-weight:600;margin:12px 0 6px;overflow-wrap:anywhere"></h2><div id="detail" style="font-size:12px;color:#8793a1;margin-bottom:18px"></div><div style="height:6px;border-radius:99px;background:#e9edf3;overflow:hidden"><div id="bar" style="height:100%;width:0;background:#0b43e8;border-radius:20px;transition:width .2s"></div></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:11px"><b id="status" style="font-size:12px;font-weight:500"></b><strong id="percent" style="font-size:15px;color:#3c55e8"></strong></div><div style="display:flex;justify-content:flex-end;margin-top:16px"><button id="cancel" style="border:0;border-radius:10px;padding:9px 15px;background:#fff0f0;color:#b54747;font:600 11px Inter,Segoe UI,Arial;cursor:pointer">Cancelar transferência</button></div></main><script>let currentTransferId='';function update(p){currentTransferId=p.transferId||'';document.getElementById('direction').textContent=p.direction==='receive'?'RECEBENDO ARQUIVO':'ENVIANDO ARQUIVO';document.getElementById('name').textContent=p.name;document.getElementById('detail').textContent=p.detail;document.getElementById('bar').style.width=p.percent+'%';document.getElementById('percent').textContent=p.percent+'%';document.getElementById('status').textContent=p.status;document.getElementById('cancel').style.display=p.cancelable?'inline-block':'none';}window.update=update;update(${safe});document.getElementById('cancel').onclick=()=>{document.getElementById('cancel').disabled=true;document.getElementById('cancel').textContent='Cancelando…';window.transferAPI.cancelTransfer(currentTransferId).catch(()=>{});};</script></body></html>`;
   let dialog = transferDialogs.get(key);
   if (!dialog || dialog.isDestroyed()) {
     dialog = new BrowserWindow({ width: 470, height: 250, minWidth: 390, minHeight: 220, frame: true, resizable: false, movable: true, minimizable: true, maximizable: false, alwaysOnTop: false, show: false, backgroundColor: '#edf2f5', skipTaskbar: false, title: 'TransferLab · ' + (payload.direction === 'receive' ? 'Recebimento' : 'Envio'), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -331,7 +331,7 @@ async function stopDeviceFolderWatchers() {
     entry.active = false;
     try { entry.watcher?.close(); } catch {}
     clearInterval(entry.poll);
-    for (const key of [...watchPending]) if (key.startsWith(targetId + '|')) watchPending.delete(key);
+    for (const key of [...watchPending]) if (key.startsWith(targetId + '|' + entry.watchToken + '|')) watchPending.delete(key);
   }
   deviceFolderWatchers.clear();
 }
@@ -341,7 +341,8 @@ async function dispatchMonitoredFile(entry, fileName) {
   if (name.startsWith('.') || name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(name)) return;
   const full = path.resolve(entry.folder, name);
   if (path.dirname(full) !== path.resolve(entry.folder)) return;
-  const key = entry.targetId + '|' + full;
+  const key = entry.targetId + '|' + entry.watchToken + '|' + full;
+  const deliveredKey = entry.targetId + '|' + full;
   if (watchPending.has(key)) return;
   watchPending.add(key);
   let dispatched = false;
@@ -359,7 +360,8 @@ async function dispatchMonitoredFile(entry, fileName) {
     if (!entry.active || stable < 30) return;
     const finalStat = await fs.promises.stat(full);
     const signature = finalStat.size + ':' + finalStat.mtimeMs;
-    if (watchDelivered.get(key) === signature) return;
+    const deliveredKey = entry.targetId + '|' + full;
+    if (watchDelivered.get(deliveredKey) === signature) return;
     const handle = await fs.promises.open(full, 'r');
     const probe = Buffer.alloc(1);
     if (finalStat.size > 0) await handle.read(probe, 0, 1, 0);
@@ -367,7 +369,7 @@ async function dispatchMonitoredFile(entry, fileName) {
     await handle.close();
     if (afterRead.size !== finalStat.size || afterRead.mtimeMs !== finalStat.mtimeMs) return;
     if (win && !win.isDestroyed()) {
-      win.webContents.send('folder-file-ready', { targetId: entry.targetId, path: full, name: path.basename(full), size: finalStat.size, mtimeMs: finalStat.mtimeMs, signature });
+      win.webContents.send('folder-file-ready', { targetId: entry.targetId, watchToken: entry.watchToken, path: full, name: path.basename(full), size: finalStat.size, mtimeMs: finalStat.mtimeMs, signature });
       dispatched = true;
     }
     await appendLog({ level: 'info', event: 'monitored-file-ready', details: { targetId: entry.targetId, file: path.basename(full) } });
@@ -386,11 +388,11 @@ ipcMain.handle('start-device-folder-watches', async () => {
     if (!targetId || !folder) continue;
     try {
       await fs.promises.access(folder, fs.constants.R_OK);
-      const entry = { targetId: String(targetId), folder: path.resolve(folder), watcher: null, poll: null, active: true };
+      const entry = { targetId: String(targetId), watchToken: crypto.randomUUID(), folder: path.resolve(folder), watcher: null, poll: null, active: true };
       const baseline = await fs.promises.readdir(entry.folder, { withFileTypes: true });
       for (const item of baseline) if (item.isFile()) {
         const full = path.join(entry.folder, item.name);
-        try { const stat = await fs.promises.stat(full); watchDelivered.set(entry.targetId + '|' + full, stat.size + ':' + stat.mtimeMs); } catch {}
+        try { const stat = await fs.promises.stat(full); const deliveredKey = entry.targetId + '|' + full; if (!watchDelivered.has(deliveredKey)) watchDelivered.set(deliveredKey, stat.size + ':' + stat.mtimeMs); } catch {}
       }
       entry.watcher = fs.watch(entry.folder, { persistent: true }, (_event, filename) => {
         if (filename) dispatchMonitoredFile(entry, filename.toString()).catch(() => {});
@@ -402,10 +404,10 @@ ipcMain.handle('start-device-folder-watches', async () => {
           const entries = await fs.promises.readdir(entry.folder, { withFileTypes: true });
           for (const item of entries) {
             if (!item.isFile() || item.name.startsWith('.') || item.name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(item.name)) continue;
-            const full = path.join(entry.folder, item.name), key = entry.targetId + '|' + full;
+            const full = path.join(entry.folder, item.name), key = entry.targetId + '|' + entry.watchToken + '|' + full, deliveredKey = entry.targetId + '|' + full;
             if (watchPending.has(key)) continue;
             const stat = await fs.promises.stat(full);
-            if (stat.isFile() && watchDelivered.get(key) !== stat.size + ':' + stat.mtimeMs) dispatchMonitoredFile(entry, item.name).catch(() => {});
+            if (stat.isFile() && watchDelivered.get(deliveredKey) !== stat.size + ':' + stat.mtimeMs) dispatchMonitoredFile(entry, item.name).catch(() => {});
           }
         } catch (error) {
           await appendLog({ level: 'warning', event: 'folder-watch-rescan-failed', details: { targetId: entry.targetId, folder: entry.folder, message: error.message } });
@@ -424,8 +426,8 @@ ipcMain.handle('start-device-folder-watches', async () => {
 });
 ipcMain.handle('folder-file-result', async (_e, file, success) => {
   if (!file || typeof file.path !== 'string') return false;
-  const full = path.resolve(file.path), targetId = String(file.targetId || ''), key = targetId + '|' + full;
-  if (success && typeof file.signature === 'string') watchDelivered.set(key, file.signature);
+  const full = path.resolve(file.path), targetId = String(file.targetId || ''), deliveredKey = targetId + '|' + full, key = targetId + '|' + String(file.watchToken || '') + '|' + full;
+  if (success && typeof file.signature === 'string') watchDelivered.set(deliveredKey, file.signature);
   watchPending.delete(key);
   await appendLog({ level: success ? 'info' : 'warning', event: success ? 'monitored-file-transfer-confirmed' : 'monitored-file-transfer-failed', details: { targetId, file: path.basename(full) } });
   return true;
