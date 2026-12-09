@@ -342,7 +342,6 @@ async function dispatchMonitoredFile(entry, fileName) {
   const full = path.resolve(entry.folder, name);
   if (path.dirname(full) !== path.resolve(entry.folder)) return;
   const key = entry.targetId + '|' + entry.watchToken + '|' + full;
-  const deliveredKey = entry.targetId + '|' + full;
   if (watchPending.has(key)) return;
   watchPending.add(key);
   let dispatched = false;
