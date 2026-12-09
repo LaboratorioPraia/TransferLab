@@ -10,18 +10,44 @@ let win;
 let tray = null;
 const transferDialogs = new Map();
 let isQuitting = false;
-let watcher = null;
-let watcherPoll = null;
+const deviceFolderWatchers = new Map();
 const watchPending = new Set();
 const watchDelivered = new Map();
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, knownDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), monitorFolder: '', autoTargetPeerId: '', autoStart: true, settingsVersion: 4 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
 async function readConfig() {
-  try { const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); const merged = { ...defaults(), ...stored }; if ((stored.settingsVersion || 0) < 4) { merged.deviceAliases = merged.deviceAliases || {}; merged.deviceReceiveFolders = merged.deviceReceiveFolders || {}; const known = new Map((Array.isArray(merged.knownDevices) ? merged.knownDevices : []).filter(item => item?.id).map(item => [String(item.id), item])); for (const item of merged.trustedDevices || []) if (item?.id && !known.has(String(item.id))) known.set(String(item.id), { id: String(item.id), name: String(item.name || item.id), autoReconnect: true }); for (const [id, name] of Object.entries(merged.deviceAliases || {})) if (id && !known.has(id)) known.set(id, { id, name: String(name || id), autoReconnect: true }); for (const id of Object.keys(merged.peerTokens || {})) if (id && !known.has(id)) known.set(id, { id, name: id, autoReconnect: true }); if (merged.autoTargetPeerId && !known.has(String(merged.autoTargetPeerId))) known.set(String(merged.autoTargetPeerId), { id: String(merged.autoTargetPeerId), name: String(merged.autoTargetPeerId), autoReconnect: true }); merged.knownDevices = [...known.values()]; merged.settingsVersion = 4; await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8'); } return merged; }
-  catch { const initial = defaults(); await fs.promises.mkdir(path.dirname(configPath()), { recursive: true }); await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8'); return initial; }
+  try {
+    const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8'));
+    const merged = { ...defaults(), ...stored };
+    if ((stored.settingsVersion || 0) < 5) {
+      merged.deviceAliases = merged.deviceAliases || {};
+      merged.deviceReceiveFolders = merged.deviceReceiveFolders || {};
+      merged.deviceTransferRules = merged.deviceTransferRules || {};
+      const known = new Map((Array.isArray(merged.knownDevices) ? merged.knownDevices : []).filter(item => item?.id).map(item => [String(item.id), item]));
+      for (const item of merged.trustedDevices || []) if (item?.id && !known.has(String(item.id))) known.set(String(item.id), { id: String(item.id), name: String(item.name || item.id), autoReconnect: true });
+      for (const [id, name] of Object.entries(merged.deviceAliases || {})) if (id && !known.has(id)) known.set(id, { id, name: String(name || id), autoReconnect: true });
+      for (const id of Object.keys(merged.peerTokens || {})) if (id && !known.has(id)) known.set(id, { id, name: id, autoReconnect: true });
+      if (merged.autoTargetPeerId && !known.has(String(merged.autoTargetPeerId))) known.set(String(merged.autoTargetPeerId), { id: String(merged.autoTargetPeerId), name: String(merged.autoTargetPeerId), autoReconnect: true });
+      if (merged.monitorFolder && merged.autoTargetPeerId) {
+        const target = String(merged.autoTargetPeerId);
+        merged.deviceTransferRules[target] = { ...(merged.deviceTransferRules[target] || {}), monitorFolder: String(merged.monitorFolder) };
+      }
+      merged.monitorFolder = '';
+      merged.autoTargetPeerId = '';
+      merged.knownDevices = [...known.values()];
+      merged.settingsVersion = 5;
+      await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8');
+    }
+    return merged;
+  } catch {
+    const initial = defaults();
+    await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
+    await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8');
+    return initial;
+  }
 }
 let configWriteQueue = Promise.resolve();
 function writeConfig(patch) {
@@ -181,7 +207,7 @@ app.whenReady().then(async () => {
 });
 }
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
-app.on('before-quit', () => { isQuitting = true; if (watcher) { watcher.close(); watcher = null; } if (watcherPoll) { clearInterval(watcherPoll); watcherPoll = null; } for (const [key, timer] of transferDialogs) { if (key.endsWith(':timer')) clearTimeout(timer); else if (timer && !timer.isDestroyed()) timer.close(); } transferDialogs.clear(); if (tray) { tray.destroy(); tray = null; } });
+app.on('before-quit', () => { isQuitting = true; for (const entry of deviceFolderWatchers.values()) { entry.active = false; try { entry.watcher?.close(); } catch {} clearInterval(entry.poll); } deviceFolderWatchers.clear(); for (const [key, timer] of transferDialogs) { if (key.endsWith(':timer')) clearTimeout(timer); else if (timer && !timer.isDestroyed()) timer.close(); } transferDialogs.clear(); if (tray) { tray.destroy(); tray = null; } });
 app.on('window-all-closed', () => {});
 
 ipcMain.handle('window-control', async (_e, action) => { if (!win) return false; if (action === 'minimize') win.minimize(); else if (action === 'hide') win.hide(); else if (action === 'close') win.hide(); return true; });
@@ -275,7 +301,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'monitorFolder', 'autoTargetPeerId', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'knownDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
   return c;
@@ -300,81 +326,108 @@ ipcMain.handle('pick-folder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
-ipcMain.handle('start-folder-watch', async () => {
-  const c = await readConfig();
-  if (watcher) { watcher.close(); watcher = null; }
-  if (watcherPoll) { clearInterval(watcherPoll); watcherPoll = null; }
-  if (!c.monitorFolder) return { ok: false, reason: 'Pasta monitorada não configurada.' };
-  if (!c.autoTargetPeerId) return { ok: false, reason: 'Informe o código permanente do dispositivo de destino.' };
-  await fs.promises.access(c.monitorFolder, fs.constants.R_OK);
-  watchDelivered.clear();
-  const baseline = await fs.promises.readdir(c.monitorFolder, { withFileTypes: true });
-  for (const entry of baseline) {
-    if (!entry.isFile()) continue;
-    const full = path.join(c.monitorFolder, entry.name);
-    try { const stat = await fs.promises.stat(full); watchDelivered.set(full, stat.size + ':' + stat.mtimeMs); } catch {}
+async function stopDeviceFolderWatchers() {
+  for (const [targetId, entry] of deviceFolderWatchers) {
+    entry.active = false;
+    try { entry.watcher?.close(); } catch {}
+    clearInterval(entry.poll);
+    for (const key of [...watchPending]) if (key.startsWith(targetId + '|')) watchPending.delete(key);
   }
-  watcher = fs.watch(c.monitorFolder, { persistent: true }, async (_event, filename) => {
-    if (!filename) return;
-    const fileName = filename.toString();
-    if (/\.(part|tmp|temp|crdownload|download|partial)$/i.test(fileName) || fileName.startsWith('~') || fileName.startsWith('.')) return;
-    const full = path.join(c.monitorFolder, fileName);
-    if (watchPending.has(full)) return;
-    watchPending.add(full);
-    let dispatched = false;
+  deviceFolderWatchers.clear();
+}
+async function dispatchMonitoredFile(entry, fileName) {
+  if (!entry.active || !fileName) return;
+  const name = String(fileName);
+  if (name.startsWith('.') || name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(name)) return;
+  const full = path.resolve(entry.folder, name);
+  if (path.dirname(full) !== path.resolve(entry.folder)) return;
+  const key = entry.targetId + '|' + full;
+  if (watchPending.has(key)) return;
+  watchPending.add(key);
+  let dispatched = false;
+  try {
+    let previous = '', stable = 0;
+    for (let i = 0; i < 600 && stable < 30; i++) {
+      if (!entry.active) return;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const current = await fs.promises.stat(full);
+      if (!current.isFile()) return;
+      const signatureNow = current.size + ':' + current.mtimeMs;
+      if (signatureNow === previous) stable++; else stable = 0;
+      previous = signatureNow;
+    }
+    if (!entry.active || stable < 30) return;
+    const finalStat = await fs.promises.stat(full);
+    const signature = finalStat.size + ':' + finalStat.mtimeMs;
+    if (watchDelivered.get(key) === signature) return;
+    const handle = await fs.promises.open(full, 'r');
+    const probe = Buffer.alloc(1);
+    if (finalStat.size > 0) await handle.read(probe, 0, 1, 0);
+    const afterRead = await handle.stat();
+    await handle.close();
+    if (afterRead.size !== finalStat.size || afterRead.mtimeMs !== finalStat.mtimeMs) return;
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('folder-file-ready', { targetId: entry.targetId, path: full, name: path.basename(full), size: finalStat.size, mtimeMs: finalStat.mtimeMs, signature });
+      dispatched = true;
+    }
+    await appendLog({ level: 'info', event: 'monitored-file-ready', details: { targetId: entry.targetId, file: path.basename(full) } });
+  } catch (error) {
+    if (error.code !== 'ENOENT') await appendLog({ level: 'warning', event: 'folder-watch-file-error', details: { targetId: entry.targetId, file: path.basename(full), message: error.message } });
+  } finally {
+    if (!dispatched) watchPending.delete(key);
+  }
+}
+ipcMain.handle('start-device-folder-watches', async () => {
+  await stopDeviceFolderWatchers();
+  const c = await readConfig();
+  const results = [];
+  for (const [targetId, rule] of Object.entries(c.deviceTransferRules || {})) {
+    const folder = String(rule?.monitorFolder || '').trim();
+    if (!targetId || !folder) continue;
     try {
-      const stat = await fs.promises.stat(full);
-      if (!stat.isFile()) return;
-      let previous = '', stable = 0;
-      for (let i = 0; i < 600 && stable < 30; i++) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        const current = await fs.promises.stat(full);
-        if (!current.isFile()) return;
-        const signatureNow = current.size + ':' + current.mtimeMs;
-        if (signatureNow === previous) stable++; else stable = 0;
-        previous = signatureNow;
+      await fs.promises.access(folder, fs.constants.R_OK);
+      const entry = { targetId: String(targetId), folder: path.resolve(folder), watcher: null, poll: null, active: true };
+      const baseline = await fs.promises.readdir(entry.folder, { withFileTypes: true });
+      for (const item of baseline) if (item.isFile()) {
+        const full = path.join(entry.folder, item.name);
+        try { const stat = await fs.promises.stat(full); watchDelivered.set(entry.targetId + '|' + full, stat.size + ':' + stat.mtimeMs); } catch {}
       }
-      if (stable < 30) { await appendLog({ level: 'warning', event: 'monitored-file-never-stabilized', details: { file: path.basename(full) } }); return; }
-      const finalStat = await fs.promises.stat(full);
-      const signature = finalStat.size + ':' + finalStat.mtimeMs;
-      if (watchDelivered.get(full) === signature) return;
-      const handle = await fs.promises.open(full, 'r');
-      const probe = Buffer.alloc(1);
-      if (finalStat.size > 0) await handle.read(probe, 0, 1, 0);
-      const afterRead = await handle.stat();
-      await handle.close();
-      if (afterRead.size !== finalStat.size || afterRead.mtimeMs !== finalStat.mtimeMs) { await appendLog({ level: 'warning', event: 'monitored-file-changed-during-read-check', details: { file: path.basename(full) } }); return; }
-      if (win && !win.isDestroyed()) { win.webContents.send('folder-file-ready', { path: full, name: path.basename(full), size: finalStat.size, mtimeMs: finalStat.mtimeMs, signature }); dispatched = true; }
-      await appendLog({ level: 'info', event: 'monitored-file-ready', details: { file: path.basename(full) } });
-    } catch (e) { await appendLog({ level: 'warning', event: 'folder-watch-file-error', details: { file: path.basename(full), message: e.message } }); }
-    finally { if (!dispatched) watchPending.delete(full); }
-  });
-  watcher.on('error', error => { appendLog({ level: 'error', event: 'folder-watcher-error', details: { message: error.message } }).catch(() => {}); });
-  watcherPoll = setInterval(async () => {
-    try {
-      const entries = await fs.promises.readdir(c.monitorFolder, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isFile() || entry.name.startsWith('.') || entry.name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(entry.name)) continue;
-        const full = path.join(c.monitorFolder, entry.name);
-        if (!watchPending.has(full)) {
-          const stat = await fs.promises.stat(full);
-          if (stat.isFile() && watchDelivered.get(full) !== stat.size + ':' + stat.mtimeMs) {
-            // Reuse the same readiness pipeline by scheduling a synthetic watcher event.
-            setTimeout(() => { if (watcher) watcher.emit('change', entry.name); }, 0);
+      entry.watcher = fs.watch(entry.folder, { persistent: true }, (_event, filename) => {
+        if (filename) dispatchMonitoredFile(entry, filename.toString()).catch(() => {});
+      });
+      entry.watcher.on('error', error => appendLog({ level: 'error', event: 'folder-watcher-error', details: { targetId: entry.targetId, folder: entry.folder, message: error.message } }).catch(() => {}));
+      entry.poll = setInterval(async () => {
+        if (!entry.active) return;
+        try {
+          const entries = await fs.promises.readdir(entry.folder, { withFileTypes: true });
+          for (const item of entries) {
+            if (!item.isFile() || item.name.startsWith('.') || item.name.startsWith('~') || /\.(part|tmp|temp|crdownload|download|partial)$/i.test(item.name)) continue;
+            const full = path.join(entry.folder, item.name), key = entry.targetId + '|' + full;
+            if (watchPending.has(key)) continue;
+            const stat = await fs.promises.stat(full);
+            if (stat.isFile() && watchDelivered.get(key) !== stat.size + ':' + stat.mtimeMs) dispatchMonitoredFile(entry, item.name).catch(() => {});
           }
+        } catch (error) {
+          await appendLog({ level: 'warning', event: 'folder-watch-rescan-failed', details: { targetId: entry.targetId, folder: entry.folder, message: error.message } });
         }
-      }
-    } catch (e) { await appendLog({ level: 'warning', event: 'folder-watch-rescan-failed', details: { message: e.message } }); }
-  }, 10000);
-  watcherPoll.unref?.();
-  return { ok: true };
+      }, 10000);
+      entry.poll.unref?.();
+      deviceFolderWatchers.set(String(targetId), entry);
+      results.push({ targetId: String(targetId), ok: true, folder: entry.folder });
+      await appendLog({ level: 'info', event: 'device-folder-watch-started', details: { targetId: String(targetId), folder: entry.folder } });
+    } catch (error) {
+      results.push({ targetId: String(targetId), ok: false, reason: error.message });
+      await appendLog({ level: 'warning', event: 'device-folder-watch-not-started', details: { targetId: String(targetId), folder, message: error.message } });
+    }
+  }
+  return { ok: results.every(item => item.ok), active: results.filter(item => item.ok).length, results };
 });
 ipcMain.handle('folder-file-result', async (_e, file, success) => {
   if (!file || typeof file.path !== 'string') return false;
-  const full = path.resolve(file.path);
-  if (success && typeof file.signature === 'string') watchDelivered.set(full, file.signature);
-  watchPending.delete(full);
-  await appendLog({ level: success ? 'info' : 'warning', event: success ? 'monitored-file-transfer-confirmed' : 'monitored-file-transfer-failed', details: { file: path.basename(full) } });
+  const full = path.resolve(file.path), targetId = String(file.targetId || ''), key = targetId + '|' + full;
+  if (success && typeof file.signature === 'string') watchDelivered.set(key, file.signature);
+  watchPending.delete(key);
+  await appendLog({ level: success ? 'info' : 'warning', event: success ? 'monitored-file-transfer-confirmed' : 'monitored-file-transfer-failed', details: { targetId, file: path.basename(full) } });
   return true;
 });
 ipcMain.handle('pick-files', async () => {
