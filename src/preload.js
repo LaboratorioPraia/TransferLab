@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('transferAPI', {
   storePeerToken: (receiverId, token) => ipcRenderer.invoke('store-peer-token', receiverId, token),
   untrustDevice: id => ipcRenderer.invoke('untrust-device', id),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
-  startFolderWatch: () => ipcRenderer.invoke('start-folder-watch'),
+  startDeviceFolderWatches: () => ipcRenderer.invoke('start-device-folder-watches'),
   onFolderFileReady: callback => { ipcRenderer.removeAllListeners('folder-file-ready'); ipcRenderer.on('folder-file-ready', (_event, file) => callback(file)); },
   folderFileResult: (file, success) => ipcRenderer.invoke('folder-file-result', file, success),
   pickFiles: () => ipcRenderer.invoke('pick-files'),
