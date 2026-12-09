@@ -1,4 +1,8 @@
-name: Build TransferLab 0.3.3 universal Windows installer
+name: Build TransferLab 0.4.0 universal Windows installer
+
+concurrency:
+  group: transferlab-windows-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 on:
   workflow_dispatch:
@@ -11,7 +15,7 @@ on:
       release_tag:
         description: 'Tag da versão a publicar'
         required: false
-        default: 'v0.3.3'
+        default: 'v0.4.0'
         type: string
   pull_request:
     branches:
@@ -70,15 +74,15 @@ jobs:
       - name: Normalize installer name
         shell: pwsh
         run: |
-          $file = Get-ChildItem release -Filter "TransferLab-Setup-0.3.3-*.exe" | Where-Object { $_.Name -notlike "*.__uninstaller.exe" } | Select-Object -First 1
+          $file = Get-ChildItem release -Filter "TransferLab-Setup-0.4.0-*.exe" | Where-Object { $_.Name -notlike "*.__uninstaller.exe" } | Select-Object -First 1
           if (-not $file) { throw "Installer not found" }
-          $targetName = "TransferLab-Setup-0.3.3-${{ matrix.arch }}.exe"
+          $targetName = "TransferLab-Setup-0.4.0-${{ matrix.arch }}.exe"
           if ($file.Name -ne $targetName) { Rename-Item $file.FullName $targetName -Force }
       - name: Upload architecture installer
         uses: actions/upload-artifact@v4
         with:
           name: TransferLab-installer-${{ matrix.arch }}
-          path: release/TransferLab-Setup-0.3.3-${{ matrix.arch }}.exe
+          path: release/TransferLab-Setup-0.4.0-${{ matrix.arch }}.exe
           if-no-files-found: error
 
   universal-installer:
@@ -99,7 +103,7 @@ jobs:
         run: |
           $payload = Join-Path $PWD "installer/payload"
           foreach ($arch in @("x64", "x86")) {
-            $name = "TransferLab-Setup-0.3.3-$arch.exe"
+            $name = "TransferLab-Setup-0.4.0-$arch.exe"
             $found = Get-ChildItem $payload -Recurse -File -Filter $name | Select-Object -First 1
             if (-not $found) { throw "Missing architecture installer: $name" }
             $destination = Join-Path $payload $name
@@ -113,25 +117,25 @@ jobs:
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) { throw "NSIS compiler not found at $makensis" }
           & $makensis /V3 installer/universal.nsi
-          $universal = "installer/TransferLab-Setup-0.3.3.exe"
+          $universal = "installer/TransferLab-Setup-0.4.0.exe"
           if (-not (Test-Path $universal)) { throw "Universal installer not generated at $universal" }
       - name: Upload universal installer
         uses: actions/upload-artifact@v4
         with:
-          name: TransferLab-0.3.3-Universal-Windows-Installer
-          path: installer/TransferLab-Setup-0.3.3.exe
+          name: TransferLab-0.4.0-Universal-Windows-Installer
+          path: installer/TransferLab-Setup-0.4.0.exe
           if-no-files-found: error
 
   publish-release:
     name: Publish versioned release with checksums
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release TransferLab 0.3.3')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release TransferLab 0.4.0')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     needs: universal-installer
     runs-on: windows-latest
     steps:
       - name: Download universal installer
         uses: actions/download-artifact@v4
         with:
-          name: TransferLab-0.3.3-Universal-Windows-Installer
+          name: TransferLab-0.4.0-Universal-Windows-Installer
       - name: Download architecture installers
         uses: actions/download-artifact@v4
         with:
@@ -141,17 +145,17 @@ jobs:
       - name: Generate SHA-256 manifest
         shell: pwsh
         run: |
-          $files = @("TransferLab-Setup-0.3.3.exe") + (Get-ChildItem release-assets -Filter "*.exe" | ForEach-Object { $_.FullName })
+          $files = @("TransferLab-Setup-0.4.0.exe") + (Get-ChildItem release-assets -Filter "*.exe" | ForEach-Object { $_.FullName })
           $lines = foreach ($file in $files) { $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower(); "$hash  $(Split-Path $file -Leaf)" }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: TransferLab ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.3.3') || github.ref_name }}
-          tag_name: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.3.3') || github.ref_name }}
+          name: TransferLab ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.4.0') || github.ref_name }}
+          tag_name: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.4.0') || github.ref_name }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: |
-            TransferLab-Setup-0.3.3.exe
+            TransferLab-Setup-0.4.0.exe
             release-assets/*.exe
             SHA256SUMS.txt
