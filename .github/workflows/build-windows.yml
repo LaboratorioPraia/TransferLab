@@ -1,5 +1,9 @@
 name: Build TransferLab 0.4.0 universal Windows installer
 
+concurrency:
+  group: transferlab-windows-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
     inputs:
