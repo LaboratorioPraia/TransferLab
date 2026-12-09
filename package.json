@@ -1,6 +1,6 @@
 {
   "name": "transferlab",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Transferência contínua de arquivos entre dispositivos",
   "main": "src/main.js",
   "author": "TransferLab",
@@ -10,7 +10,8 @@
     "dist": "electron-builder --win nsis"
   },
   "dependencies": {
-    "peerjs": "^1.5.4"
+    "peerjs": "^1.5.4",
+    "@fontsource/inter": "^5.2.6"
   },
   "devDependencies": {
     "electron": "35.1.5",
@@ -25,7 +26,8 @@
     "files": [
       "src/**/*",
       "package.json",
-      "node_modules/peerjs/**/*"
+      "node_modules/peerjs/**/*",
+      "node_modules/@fontsource/inter/**/*"
     ],
     "win": {
       "target": [
