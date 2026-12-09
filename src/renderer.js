@@ -4,7 +4,8 @@ const CHUNK = 8 * 1024;
 window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64-json', acknowledgedChunks: true };
 const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
 let peer=null, conn=null, files=[], deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
-let transfers=0, autoQueue=Promise.resolve(), reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
+let transfers=0, reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
+const autoQueueByTarget = new Map();
 const sessions=new Map(), sessionByConnection=new WeakMap(), autoReconnectPeers=new Set(), reconnectingTargets=new Set(), reconnectAttempts=new Map(), cancelledTransfers=new Set(), connectionAttempts=new Map();
 let knownDevicesQueue=Promise.resolve();
 const pendingAccept=new Map(), pendingComplete=new Map(), pendingChunk=new Map(), expectedSizes=new Map(), rejectionReasons=new Map();
@@ -45,9 +46,14 @@ async function init(){
   window.addEventListener('offline',()=>{log('warning','network-offline',{online:false});$('connectionState').textContent='Sem rede · aguardando retorno';for(const session of [...sessions.values()]){try{session.connection.close();}catch{}releaseConnection(session.connection,'A rede deste computador foi interrompida.');}});
   window.addEventListener('online',()=>{log('info','network-online',{online:true});$('connectionState').textContent='Rede restabelecida · recuperando sinalização…';schedulePeerReconnect();for(const target of autoReconnectPeers)scheduleTargetReconnect(target,1200);});
   setTimeout(()=>{if(peer&&!peer.open&&!peer.destroyed){$('connectionState').textContent='Servidor não respondeu. Código permanente preservado; verificando novamente…';log('warning','peer-open-timeout',{peerId:deviceInfo.id,server:'0.peerjs.com'});schedulePeerReconnect();}},15000);
-  window.transferAPI.onFolderFileReady(file=>{autoQueue=autoQueue.then(()=>autoSendFileNow(file)).catch(e=>log('error','auto-queue-failed',{message:e.message}));});
-  const watch=await window.transferAPI.startFolderWatch().catch(e=>({ok:false,reason:e.message}));
-  if(!watch.ok&&settings.monitorFolder)log('warning','folder-watch-not-started',{reason:watch.reason||'unknown'});
+  window.transferAPI.onFolderFileReady(file=>{
+   const targetId=String(file?.targetId||'');
+   const previous=autoQueueByTarget.get(targetId)||Promise.resolve();
+   const next=previous.then(()=>autoSendFileNow(file)).catch(e=>log('error','auto-queue-failed',{targetId,message:e.message}));
+   autoQueueByTarget.set(targetId,next);
+  });
+  const watch=await window.transferAPI.startDeviceFolderWatches().catch(e=>({ok:false,reason:e.message}));
+  if(!watch.ok)log('warning','device-folder-watch-not-started',{reason:watch.reason||'unknown',results:watch.results||[]});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
 function releaseConnection(connection,reason='Conexão encerrada.') {
@@ -323,13 +329,15 @@ const updateButton=$('updateButton');
 if(updateButton)updateButton.addEventListener('click',handleUpdateButtonClick);
 async function autoSendFileNow(file){
  let success=false,sendAttempted=false;
+ const target=String(file?.targetId||'');
  try{
-  if(!settings?.monitorFolder||!settings?.autoTargetPeerId)throw new Error('Configure a pasta monitorada e o dispositivo de destino.');
-  const target=settings.autoTargetPeerId;const session=await connectToTarget(target);
+  const rule=settings?.deviceTransferRules?.[target];
+  if(!target||!rule?.monitorFolder)throw new Error('A regra de pasta monitorada desta conexão não está configurada.');
+  const session=await connectToTarget(target);
   if(session.remoteDevice?.id!==target)throw new Error('O dispositivo conectado não corresponde ao destino configurado.');
-  toast('Enviando automaticamente: '+file.name);sendAttempted=true;await sendFile(file,session.connection);success=true;toast('Envio automático confirmado: '+file.name);
- }catch(e){await log('error','automatic-send-failed',{file:file.name,message:e.message});toast('Envio automático falhou: '+explainTransferError(e.message));if(!sendAttempted)await saveTransferHistory({direction:'send',status:'failed',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:settings?.autoTargetPeerId||'',error:e.message,technical:e.stack||e.message});}
- finally{try{await window.transferAPI.folderFileResult(file,success);}catch(e){await log('error','folder-file-ack-failed',{message:e.message});}}
+  toast('Enviando para '+(session.remoteDevice?.name||target)+': '+file.name);sendAttempted=true;await sendFile(file,session.connection);success=true;toast('Envio automático confirmado: '+file.name);
+ }catch(e){await log('error','automatic-send-failed',{targetId:target,file:file.name,message:e.message});toast('Envio automático falhou: '+explainTransferError(e.message));if(!sendAttempted)await saveTransferHistory({direction:'send',status:'failed',name:file.name,size:file.size,sourcePath:file.path,remoteDeviceId:target,error:e.message,technical:e.stack||e.message});}
+ finally{try{await window.transferAPI.folderFileResult(file,success);}catch(e){await log('error','folder-file-ack-failed',{targetId:target,message:e.message});}}
 }
 $('minimizeWindow').onclick=()=>window.transferAPI.windowControl('minimize');
 $('hideWindow').onclick=()=>window.transferAPI.windowControl('hide');
@@ -337,6 +345,54 @@ $('refreshHistory').onclick=renderHistory;
 $('clearAppData').onclick=async()=>{try{await window.transferAPI.clearAppData();}catch(error){toast('Não foi possível limpar os dados: '+error.message);}};
 $('copyId').onclick=async()=>{try{await navigator.clipboard.writeText(deviceInfo?.id||'');toast('Código permanente copiado.');}catch{toast('Não foi possível copiar o código.');}};
 $('trustCurrentBtn').onclick=async()=>{const session=selectedSession;if(!session?.remoteDevice||!session.connection.open||session.lastHelloAckDeviceId!==session.remoteDevice.id||session.health==='lost')return;try{settings=await window.transferAPI.getSettings();const token=crypto.randomUUID()+crypto.randomUUID();settings.trustedDevices=await window.transferAPI.trustDevice(session.remoteDevice,token);session.authenticated=true;if(selectedSession===session)remoteAuthenticated=true;safeSend(session.connection,{type:'trust-grant',receiverId:deviceInfo.id,token});renderTrusted();toast(session.remoteDevice.name+' autorizado para enviar arquivos automaticamente.');}catch(e){toast('Não foi possível autorizar: '+e.message);await log('error','trust-device-failed',{message:e.message});}};
+function folderSuggestions(){
+ const values=[settings?.receiveFolder,...Object.values(settings?.deviceReceiveFolders||{}),...Object.values(settings?.deviceTransferRules||{}).map(rule=>rule?.monitorFolder)].filter(Boolean);
+ return [...new Set(values.map(value=>String(value).trim()).filter(Boolean))];
+}
+async function updateDeviceFolder(targetId,type,folder){
+ if(type==='monitor'){
+  const rules={...(settings?.deviceTransferRules||{})},current={...(rules[targetId]||{})};
+  if(folder)current.monitorFolder=folder;else delete current.monitorFolder;
+  if(Object.keys(current).length)rules[targetId]=current;else delete rules[targetId];
+  settings=await window.transferAPI.saveSettings({deviceTransferRules:rules});
+  const result=await window.transferAPI.startDeviceFolderWatches();
+  if(!result.ok){const failed=result.results?.find(item=>item.targetId===targetId&&!item.ok);toast(failed?'Pasta monitorada não iniciada: '+failed.reason:'Configuração salva; verifique a pasta.');}
+  else toast(folder?'Monitoramento ativado para esta conexão.':'Monitoramento desativado para esta conexão.');
+ }else{
+  const folders={...(settings?.deviceReceiveFolders||{})};
+  if(folder)folders[targetId]=folder;else delete folders[targetId];
+  settings=await window.transferAPI.saveSettings({deviceReceiveFolders:folders});
+  toast(folder?'Pasta de recebimento definida para esta conexão.':'Esta conexão usará a pasta padrão.');
+ }
+ renderSessions();
+}
+function appendDeviceFolderSettings(card,id){
+ const details=document.createElement('details');details.className='device-folders';
+ const summary=document.createElement('summary');summary.textContent='Pastas desta conexão';details.append(summary);
+ const monitorValue=settings?.deviceTransferRules?.[id]?.monitorFolder||'';
+ const receiveValue=settings?.deviceReceiveFolders?.[id]||'';
+ const suggestions=folderSuggestions();
+ const buildRow=(label,type,current)=>{
+  const row=document.createElement('div');row.className='folder-setting-row';
+  const heading=document.createElement('div');heading.className='folder-setting-heading';heading.textContent=label;
+  const controls=document.createElement('div');controls.className='folder-setting-controls';
+  const select=document.createElement('select');select.className='folder-suggestion';
+  const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Sugestões de pastas já cadastradas…';select.append(placeholder);
+  suggestions.forEach(value=>{const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option);});
+  const apply=document.createElement('button');apply.className='secondary';apply.textContent='Aplicar';apply.disabled=true;
+  select.onchange=()=>{apply.disabled=!select.value||select.value===current;};
+  apply.onclick=async()=>{if(select.value)await updateDeviceFolder(id,type,select.value);};
+  const choose=document.createElement('button');choose.className='secondary';choose.textContent='Escolher…';
+  choose.onclick=async()=>{const selected=await window.transferAPI.pickFolder();if(selected)await updateDeviceFolder(id,type,selected);};
+  const reset=document.createElement('button');reset.className='text-button';reset.textContent=type==='monitor'?'Desativar':'Padrão';
+  reset.onclick=async()=>updateDeviceFolder(id,type,'');
+  controls.append(select,apply,choose,reset);
+  const pathLabel=document.createElement('small');pathLabel.className='folder-current';pathLabel.textContent=current||(type==='monitor'?'Nenhuma pasta monitorada':'Pasta padrão: '+(settings?.receiveFolder||'Downloads/TransferLab'));
+  row.append(heading,controls,pathLabel);return row;
+ };
+ details.append(buildRow('Envio automático ao detectar arquivos','monitor',monitorValue),buildRow('Destino dos arquivos recebidos','receive',receiveValue));
+ card.append(details);
+}
 function renderSessions(){
  const host=$('connectedDevices');if(!host)return;host.innerHTML='';const list=[...sessions.values()];const offline=(settings?.knownDevices||[]).filter(item=>!sessions.has(String(item.id)));
  if(!list.length&&!offline.length){host.className='empty';host.textContent='Nenhum computador conectado. Você pode conectar vários dispositivos ao mesmo tempo.';return;}
@@ -348,24 +404,19 @@ function renderSessions(){
   const actions=document.createElement('div');actions.className='device-actions';
   const use=document.createElement('button');use.className='secondary';use.textContent=session===selectedSession?'Selecionado':'Selecionar';use.onclick=()=>selectSession(session);
   const rename=document.createElement('button');rename.className='secondary';rename.textContent='Renomear';rename.onclick=async()=>{if(!session.remoteDevice)return;const name=prompt('Nome para identificar este computador:',session.remoteDevice.name);if(name===null)return;const clean=name.trim().slice(0,80);if(!clean)return toast('Informe um nome válido.');settings.deviceAliases=settings.deviceAliases||{};settings.deviceAliases[id]=clean;settings=await window.transferAPI.saveSettings({deviceAliases:settings.deviceAliases});session.remoteDevice.name=clean;await rememberPeer(id,clean,true);renderSessions();};
-  const folder=document.createElement('button');folder.className='secondary';folder.textContent='Pasta exclusiva';folder.onclick=async()=>{if(!session.remoteDevice)return;const path=await window.transferAPI.pickFolder();if(!path)return;settings.deviceReceiveFolders=settings.deviceReceiveFolders||{};settings.deviceReceiveFolders[id]=path;settings=await window.transferAPI.saveSettings({deviceReceiveFolders:settings.deviceReceiveFolders});toast('Pasta exclusiva definida para '+session.remoteDevice.name+'.');renderSessions();};
-  const useDefault=document.createElement('button');useDefault.className='secondary';useDefault.textContent='Usar pasta padrão';useDefault.onclick=async()=>{if(!session.remoteDevice)return;settings.deviceReceiveFolders=settings.deviceReceiveFolders||{};delete settings.deviceReceiveFolders[id];settings=await window.transferAPI.saveSettings({deviceReceiveFolders:settings.deviceReceiveFolders});toast(session.remoteDevice.name+' usará a pasta padrão.');renderSessions();};
   const disconnect=document.createElement('button');disconnect.className='secondary';disconnect.textContent='Desconectar';disconnect.onclick=async()=>{autoReconnectPeers.delete(id);reconnectAttempts.delete(id);await rememberPeer(id,session.remoteDevice?.name||id,false).catch(()=>{});try{safeSend(session.connection,{type:'manual-disconnect',deviceId:deviceInfo.id});}catch{}try{session.connection.close();}catch{}releaseConnection(session.connection,'Desconectado pelo usuário.');toast('Dispositivo desconectado. Use Reconectar quando desejar.');};
-  const folderLabel=document.createElement('small');folderLabel.className='device-folder';folderLabel.textContent=(settings?.deviceReceiveFolders||{})[id]||('Padrão: '+(settings?.receiveFolder||'Downloads/TransferLab'));
-  actions.append(use,rename,folder,useDefault,disconnect);card.append(info,folderLabel,actions);host.append(card);
+  actions.append(use,rename,disconnect);card.append(info,actions);appendDeviceFolderSettings(card,id);host.append(card);
  }
  for(const device of offline){
   const id=String(device.id);const card=document.createElement('div');card.className='device-card offline';const info=document.createElement('div');info.className='device-info';const title=document.createElement('b');title.textContent=device.name||'Dispositivo conhecido';const sub=document.createElement('small');sub.textContent=id+' · '+(autoReconnectPeers.has(id)?'Reconectando…':'Desconectado');info.append(title,sub);
   const actions=document.createElement('div');actions.className='device-actions';const reconnect=document.createElement('button');reconnect.className='primary';reconnect.textContent='Reconectar';reconnect.onclick=async()=>{reconnect.disabled=true;reconnect.textContent='Conectando…';autoReconnectPeers.add(id);try{await rememberPeer(id,device.name,true);const session=await connectToTarget(id,45000);selectSession(session);toast('Reconectado a '+(session.remoteDevice?.name||device.name)+'.');}catch(e){toast('Não foi possível reconectar: '+e.message);}finally{reconnect.disabled=false;reconnect.textContent='Reconectar';renderSessions();}};
-  const forget=document.createElement('button');forget.className='secondary';forget.textContent='Esquecer';forget.onclick=async()=>{settings.knownDevices=(settings.knownDevices||[]).filter(item=>item.id!==id);autoReconnectPeers.delete(id);settings=await window.transferAPI.saveSettings({knownDevices:settings.knownDevices});renderSessions();};actions.append(reconnect,forget);card.append(info,actions);host.append(card);
+  const forget=document.createElement('button');forget.className='secondary';forget.textContent='Esquecer';forget.onclick=async()=>{settings.knownDevices=(settings.knownDevices||[]).filter(item=>item.id!==id);autoReconnectPeers.delete(id);settings=await window.transferAPI.saveSettings({knownDevices:settings.knownDevices});renderSessions();};actions.append(reconnect,forget);card.append(info,actions);appendDeviceFolderSettings(card,id);host.append(card);
  }
 }
 function renderTrusted(){const host=$('trustedList');if(!host)return;host.innerHTML='';(settings?.trustedDevices||[]).forEach(device=>{const item=document.createElement('div');item.className='setting';const label=document.createElement('b');label.textContent=device.name+' · '+device.id;const btn=document.createElement('button');btn.className='secondary';btn.textContent='Remover';btn.onclick=async()=>{settings.trustedDevices=await window.transferAPI.untrustDevice(device.id);renderTrusted();};item.append(label,btn);host.appendChild(item);});}
-async function populateSettings(){settings=await window.transferAPI.getSettings();$('receiveFolder').value=settings.receiveFolder||'';$('monitorFolder').value=settings.monitorFolder||'';$('autoTargetPeerId').value=settings.autoTargetPeerId||'';$('autoStart').checked=settings.autoStart!==false;$('remoteDeviceLabel').textContent='Nenhum dispositivo selecionado';renderTrusted();renderSessions();}
-$('chooseReceiveFolder').onclick=async()=>{const folder=await window.transferAPI.pickFolder();if(folder){$('receiveFolder').value=folder;await saveFolderSettings();}};
-$('chooseMonitorFolder').onclick=async()=>{const folder=await window.transferAPI.pickFolder();if(folder){$('monitorFolder').value=folder;await saveFolderSettings();}};
-async function saveFolderSettings(){const patch={receiveFolder:$('receiveFolder').value,monitorFolder:$('monitorFolder').value,autoTargetPeerId:$('autoTargetPeerId').value.trim(),autoStart:$('autoStart').checked};settings=await window.transferAPI.saveSettings(patch);const result=await window.transferAPI.startFolderWatch();toast(result.ok?'Configurações salvas. Monitoramento ativo.':'Configurações salvas. '+(result.reason||'Verifique a pasta.'));}
-$('saveAutomation').onclick=saveFolderSettings;
+async function populateSettings(){settings=await window.transferAPI.getSettings();$('receiveFolder').value=settings.receiveFolder||'';$('autoStart').checked=settings.autoStart!==false;$('remoteDeviceLabel').textContent='Nenhum dispositivo selecionado';renderTrusted();renderSessions();}
+$('chooseReceiveFolder').onclick=async()=>{const folder=await window.transferAPI.pickFolder();if(folder){settings=await window.transferAPI.saveSettings({receiveFolder:folder});$('receiveFolder').value=folder;renderSessions();toast('Pasta padrão de recebimento atualizada.');}};
+$('autoStart').onchange=async()=>{settings=await window.transferAPI.saveSettings({autoStart:$('autoStart').checked});toast('Preferência de inicialização atualizada.');};
 $('testConnectionBtn').onclick=async()=>{const button=$('testConnectionBtn'),status=$('testConnectionStatus'),target=$('autoTargetPeerId').value.trim();if(!target)return toast('Informe o código permanente do computador de destino.');button.disabled=true;status.textContent='Testando sinalização e canal WebRTC…';const wasConnected=!!sessions.get(target)?.connection?.open;try{const tested=await connectToTarget(target,30000);await waitForHelloAck(target,12000,tested);status.textContent='Conexão confirmada: sinalização, DataChannel e resposta do destino.';toast('Teste de conexão concluído com sucesso.');await log('info','connection-test-success',{targetPeerId:target,iceState:conn?.peerConnection?.iceConnectionState||conn?._peerConnection?.iceConnectionState||'não exposto'});}catch(error){status.textContent='Falha: '+error.message;toast('Teste de conexão falhou: '+error.message);await log('error','connection-test-failed',{targetPeerId:target,message:error.message,stack:error.stack});}finally{const current=sessions.get(target);if(current&&!wasConnected){try{current.connection.close();}catch{}releaseConnection(current.connection,'Teste de conexão finalizado.');}button.disabled=false;}};
 document.querySelectorAll('.nav').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav').forEach(item=>item.classList.remove('active'));button.classList.add('active');document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('visible'));$('tab-'+button.dataset.tab).classList.add('visible');$('pageTitle').textContent=({transfer:'Enviar arquivos',devices:'Dispositivos',history:'Histórico',settings:'Configurações'})[button.dataset.tab];});
 init();
