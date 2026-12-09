@@ -394,7 +394,7 @@ function appendDeviceFolderSettings(card,id){
  card.append(details);
 }
 function renderSessions(){
- const host=$('connectedDevices');if(!host)return;host.innerHTML='';const list=[...sessions.values()];const offline=(settings?.knownDevices||[]).filter(item=>!sessions.has(String(item.id)));
+ const host=$('connectedDevices');if(!host)return;host.innerHTML='';const list=[...sessions.values()];const offline=(settings?.knownDevices||[]).filter(item=>!sessions.has(String(item.id)));const count=$('deviceCount');if(count)count.textContent=(list.length+offline.length)+' dispositivo(s)';
  if(!list.length&&!offline.length){host.className='empty';host.textContent='Nenhum computador conectado. Você pode conectar vários dispositivos ao mesmo tempo.';return;}
  host.className='device-list';
  for(const session of list){
