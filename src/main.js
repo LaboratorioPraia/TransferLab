@@ -394,7 +394,7 @@ ipcMain.handle('start-device-folder-watches', async () => {
     clearInterval(entry.poll);
     deviceFolderWatchers.delete(targetId);
     for (const key of [...watchPending]) if (key.startsWith(targetId + '|' + entry.watchToken + '|')) watchPending.delete(key);
-    desired.delete(targetId);
+    if (!nextFolder) desired.delete(targetId);
   }
   for (const [targetId, folder] of desired) {
     try {
