@@ -32,8 +32,9 @@
     <div class="profile-copy"><b id="deviceName">Meu computador</b><small>Este dispositivo</small></div>
     <div class="window-actions">
      <button id="updateButton" class="update-button" title="Verificar atualizações" aria-label="Verificar atualizações">↻<i id="updateDot"></i></button>
-     <button id="minimizeWindow" aria-label="Minimizar">−</button>
-     <button id="hideWindow" aria-label="Ocultar">×</button>
+     <button id="minimizeWindow" aria-label="Minimizar" title="Minimizar">−</button>
+     <button id="maximizeWindow" aria-label="Maximizar" title="Maximizar">□</button>
+     <button id="hideWindow" aria-label="Ocultar" title="Ocultar">×</button>
     </div>
    </div>
   </header>
@@ -72,7 +73,7 @@
    <article class="panel"><div class="panelhead"><div><h2>Diagnóstico</h2><p>Verifique os serviços locais, sinalização e canais de comunicação.</p></div></div><div class="setting"><div><b>Autodiagnóstico do aplicativo</b><p>Gera um relatório técnico para identificar problemas.</p></div><button id="runDiagnostics" class="primary">Executar diagnóstico</button></div><div id="diagnosticSummary" class="notice">Execute a análise para gerar um relatório técnico.</div><div id="diagnosticResults" class="diagnostic-results"></div><button id="exportDiagnostic" class="secondary">Exportar relatório JSON</button></article>
    <article class="panel danger-panel"><h2>Dados locais</h2><p>Remove configurações, dispositivos confiáveis, histórico e logs. Os arquivos recebidos permanecem intactos.</p><button id="clearAppData" class="danger-button">Apagar dados locais e reiniciar</button></article>
   </section>
-  <footer>TransferLab <span>•</span> Versão 0.4.0 · Conexões independentes</footer>
+  <footer>TransferLab <span>•</span> Versão 0.5.0 · Identidade protegida e conexões independentes</footer>
  </main>
 </div>
 <div id="toast" class="toast"></div>
