@@ -6,26 +6,26 @@ Este é um aplicativo Android nativo em Kotlin + Jetpack Compose. Não é um Web
 
 - Projeto Android/Gradle e interface branca/azul.
 - Identificador local persistido em SharedPreferences.
-- Cliente WebSocket compatível com o envelope de sinalização PeerJS 1.5.5.
-- Registro do identificador Android no servidor público PeerJS.
+- Cliente WebSocket de sinalização PeerJS 1.5.5, com registro do ID permanente.
 - Heartbeat de sinalização e reconexão automática com espera progressiva.
-- Tratamento de código já utilizado e erro de chave.
-- Contrato inicial documentado para o protocolo de transferência v4 do Windows.
-- Workflow para compilar APK de desenvolvimento.
+- Negociação WebRTC DataChannel compatível com os envelopes PeerJS OFFER, ANSWER e CANDIDATE.
+- Tratamento de candidatos ICE que chegam antes da oferta, isolados por dispositivo e connectionId.
+- Handshake de identidade hello / hello-ack com o protocolo TransferLab v4.
+- Tela para inserir o código do TransferLab Windows e iniciar uma conexão direta.
+- Workflow separado para compilar APK de desenvolvimento.
 
-**Limitação atual:** o Android consegue registrar o identificador no serviço PeerJS, mas ainda não estabelece o canal WebRTC DataChannel e não transfere arquivos. A sinalização não deve ser confundida com uma conexão P2P pronta.
+**Limitação atual:** o aplicativo já tem a camada de sinalização e a negociação do canal P2P, mas ainda não envia nem recebe arquivos. Mensagens file-start são recusadas explicitamente até que o armazenamento Android, a verificação SHA-256 e o controle de transferências estejam prontos. A conexão também precisa ser validada em aparelhos físicos contra a versão Windows.
 
 ## Próximas etapas obrigatórias
 
-1. Implementar WebRTC DataChannel compatível com a negociação PeerJS: OFFER, ANSWER e CANDIDATE, mantendo o connectionId e os metadados.
-2. Validar a negociação entre Android e Windows em redes locais e redes móveis; adicionar TURN se necessário.
-3. Implementar handshake hello / hello-ack e compatibilidade explícita com protocolo v4.
-4. Implementar envio/recebimento em blocos de 8 KiB, confirmação de cada bloco e validação SHA-256.
-5. Implementar cancelamento nos dois sentidos e remoção segura de arquivos parciais.
-6. Implementar seletor de arquivos e SAF para destinos de recebimento.
-7. Implementar monitoramento de pastas com as restrições de execução em segundo plano do Android, notificações e consentimentos necessários.
-8. Implementar atualização assinada e distribuída por canal oficial.
-9. Testar em aparelhos físicos, Wi-Fi local, redes móveis e cenários de perda/retorno de rede.
+1. Implementar seleção de arquivos e envio em blocos de 8 KiB com confirmação individual.
+2. Implementar recebimento com seletor de pasta SAF, arquivo temporário, validação SHA-256 e finalização segura.
+3. Implementar cancelamento nos dois sentidos e limpeza de arquivos parciais.
+4. Implementar lista de vários dispositivos conectados/salvos e histórico de transferências.
+5. Implementar monitoramento de pastas com as restrições de execução em segundo plano do Android, notificações e consentimentos necessários.
+6. Implementar reconexão de canais P2P após perda de rede e adicionar TURN para redes restritivas, se necessário.
+7. Implementar atualização assinada e distribuída por canal oficial.
+8. Testar em aparelhos físicos, Wi-Fi local, redes móveis e cenários de perda/retorno de rede.
 
 ## Compilar localmente
 
