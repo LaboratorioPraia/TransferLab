@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,23 +32,53 @@ private val Muted = Color(0xFF667085)
 private val Canvas = Color(0xFFF6F8FC)
 
 class MainActivity : ComponentActivity() {
+    private val signalingStatus = mutableStateOf("Conectando ao servidor PeerJS…")
+    private var signalingClient: PeerJsSignalingClient? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("transferlab_identity", MODE_PRIVATE)
         val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("device_id", it).apply()
         }
+
+        signalingClient = PeerJsSignalingClient(deviceId, object : PeerJsSignalingClient.Listener {
+            override fun onState(state: PeerJsSignalingClient.State, detail: String?) {
+                signalingStatus.value = when (state) {
+                    PeerJsSignalingClient.State.CONNECTING -> "Conectando ao servidor PeerJS…"
+                    PeerJsSignalingClient.State.REGISTERED -> "Servidor PeerJS conectado"
+                    PeerJsSignalingClient.State.RECONNECTING -> "Reconectando sinalização…"
+                    PeerJsSignalingClient.State.ID_TAKEN -> "Código já está em uso"
+                    PeerJsSignalingClient.State.ERROR -> "Falha na sinalização"
+                    PeerJsSignalingClient.State.CLOSED -> "Sinalização encerrada"
+                }
+                if (!detail.isNullOrBlank() && state != PeerJsSignalingClient.State.REGISTERED) {
+                    signalingStatus.value += " · " + detail
+                }
+            }
+
+            override fun onServerMessage(message: org.json.JSONObject) {
+                // PeerJS OFFER/ANSWER/CANDIDATE messages are handled by the WebRTC layer in the next milestone.
+            }
+        }).also { it.connect() }
+
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(
                 primary = Blue, background = Canvas, surface = Color.White,
                 onBackground = Ink, onSurface = Ink
-            )) { TransferLabHome(deviceId) }
+            )) { TransferLabHome(deviceId, signalingStatus.value) }
         }
+    }
+
+    override fun onDestroy() {
+        signalingClient?.close()
+        signalingClient = null
+        super.onDestroy()
     }
 }
 
 @Composable
-private fun TransferLabHome(deviceId: String) {
+private fun TransferLabHome(deviceId: String, signalingStatus: String) {
     val clipboard = LocalClipboardManager.current
     Surface(Modifier.fillMaxSize(), color = Canvas) {
         Column(
@@ -89,23 +120,29 @@ private fun TransferLabHome(deviceId: String) {
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Conexão", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        Text("Em preparação", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("Sinalização", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (signalingStatus == "Servidor PeerJS conectado") "Online" else "Status",
+                            color = Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                        )
                     }
+                    Text(signalingStatus, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        "A base Android está criada. A conexão com computadores será ativada após a integração nativa de sinalização PeerJS e WebRTC.",
-                        color = Muted, fontSize = 13.sp, lineHeight = 19.sp
+                        "O Android já registra seu código no servidor de sinalização. O canal direto WebRTC e a transferência de arquivos ainda estão em desenvolvimento.",
+                        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
             }
-            Text("Módulos planejados", fontWeight = FontWeight.SemiBold, color = Ink)
+            Text("Módulos em desenvolvimento", fontWeight = FontWeight.SemiBold, color = Ink)
             FeatureRow(Icons.Outlined.Send, "Enviar e receber", "Transferências diretas com confirmação de blocos")
             FeatureRow(Icons.Outlined.FolderOpen, "Pastas monitoradas", "Envio automático para dispositivos autorizados")
             FeatureRow(Icons.Outlined.History, "Histórico", "Registros, progresso e cancelamento")
             Spacer(Modifier.weight(1f))
-            Text("VERSÃO DE DESENVOLVIMENTO · PROTOCOLO 4",
+            Text(
+                "ANDROID 0.2.0-DEV · PROTOCOLO 4",
                 Modifier.align(Alignment.CenterHorizontally),
-                color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+                color = Muted, fontSize = 10.sp, letterSpacing = 1.sp
+            )
         }
     }
 }
