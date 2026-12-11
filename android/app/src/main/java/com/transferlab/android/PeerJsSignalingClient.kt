@@ -68,7 +68,7 @@ class PeerJsSignalingClient(
             .appendQueryParameter("key", "peerjs")
             .appendQueryParameter("id", peerId)
             .appendQueryParameter("token", token)
-            .appendQueryParameter("version", "1.5.4")
+            .appendQueryParameter("version", "1.5.5")
             .build()
             .toString()
 
