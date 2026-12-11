@@ -40,10 +40,11 @@ class PeerJsWebRtcManager(
         val connectionId: String,
         val peerConnection: PeerConnection,
         var dataChannel: DataChannel? = null,
-        var remoteDescriptionReady: Boolean = false,
-        val pendingCandidates: MutableList<IceCandidate> = mutableListOf(),
+        @Volatile var remoteDescriptionReady: Boolean = false,
+        val pendingCandidates: CopyOnWriteArrayList<IceCandidate> = CopyOnWriteArrayList(),
         var remoteName: String = peerId,
-        var authenticatedHello: Boolean = false
+        var authenticatedHello: Boolean = false,
+        @Volatile var closed: Boolean = false
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -355,6 +356,8 @@ class PeerJsWebRtcManager(
     }
 
     private fun closeSession(session: Session) {
+        if (session.closed) return
+        session.closed = true
         sessions.remove(session.connectionId)
         earlyCandidates.remove(candidateKey(session.peerId, session.connectionId))
         try { session.dataChannel?.close() } catch (_: Exception) {}
