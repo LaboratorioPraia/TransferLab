@@ -41,6 +41,7 @@ class PeerJsSignalingClient(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var stopped = false
     @Volatile private var registered = false
+    @Volatile private var terminalFailure = false
     private var retryCount = 0
     private var reconnectTask: Runnable? = null
     private val heartbeatTask = object : Runnable {
@@ -58,7 +59,7 @@ class PeerJsSignalingClient(
     }
 
     fun connect() {
-        if (stopped) return
+        if (stopped || terminalFailure) return
         if (socket != null) return
         publish(State.CONNECTING)
         val token = UUID.randomUUID().toString().replace("-", "")
@@ -93,12 +94,14 @@ class PeerJsSignalingClient(
                     }
                     "ID-TAKEN" -> {
                         registered = false
+                        terminalFailure = true
                         socket = null
                         webSocket.close(1000, "id-taken")
                         publish(State.ID_TAKEN, "Este código já está registrado em outro aplicativo.")
                     }
                     "INVALID-KEY" -> {
                         registered = false
+                        terminalFailure = true
                         publish(State.ERROR, "O servidor PeerJS recusou a chave de acesso.")
                     }
                     "ERROR" -> publish(State.ERROR, message.optJSONObject("payload")?.optString("msg"))
@@ -147,7 +150,7 @@ class PeerJsSignalingClient(
     }
 
     private fun scheduleReconnect(reason: String) {
-        if (stopped) return
+        if (stopped || terminalFailure) return
         reconnectTask?.let(main::removeCallbacks)
         val delay = min(30_000L, 1_500L * (1L shl min(retryCount, 4)))
         retryCount++
