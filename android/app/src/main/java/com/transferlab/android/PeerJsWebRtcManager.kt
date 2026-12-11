@@ -40,12 +40,13 @@ class PeerJsWebRtcManager(
         val connectionId: String,
         val peerConnection: PeerConnection,
         var dataChannel: DataChannel? = null,
-        @Volatile var remoteDescriptionReady: Boolean = false,
         val pendingCandidates: CopyOnWriteArrayList<IceCandidate> = CopyOnWriteArrayList(),
         var remoteName: String = peerId,
-        var authenticatedHello: Boolean = false,
+        var authenticatedHello: Boolean = false
+    ) {
+        @Volatile var remoteDescriptionReady: Boolean = false
         @Volatile var closed: Boolean = false
-    )
+    }
 
     private val sessions = ConcurrentHashMap<String, Session>()
     private val earlyCandidates = ConcurrentHashMap<String, CopyOnWriteArrayList<IceCandidate>>
