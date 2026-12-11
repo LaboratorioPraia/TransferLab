@@ -14,11 +14,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
 /**
- * PeerJS 1.5.4 signalling transport.
+ * PeerJS 1.5.5 signalling transport.
  *
  * This class only registers the Android peer and exchanges PeerServer signalling
- * envelopes. WebRTC negotiation/DataChannel is a separate layer and is not
- * implemented here yet.
+ * envelopes. PeerJsWebRtcManager owns WebRTC negotiation and DataChannels.
  */
 class PeerJsSignalingClient(
     private val peerId: String,
