@@ -22,7 +22,7 @@ async function loadPermanentDeviceId() { const identityFiles=[identityPath(),ide
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
 async function readConfig() {
   const permanentId = await loadPermanentDeviceId();
   try {
@@ -311,7 +311,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
   return c;
