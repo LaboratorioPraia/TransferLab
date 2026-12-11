@@ -1,0 +1,33 @@
+name: Build TransferLab Android foundation
+on:
+  pull_request:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/build-android.yml"]
+  push:
+    branches: [feature/0.5.0-identity-device-controls-android]
+    paths: ["android/**", ".github/workflows/build-android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-debug:
+    name: Assemble Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+        working-directory: android
+      - name: Upload development APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransferLab-Android-foundation-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
