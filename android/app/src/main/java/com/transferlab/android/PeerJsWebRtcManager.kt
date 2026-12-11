@@ -15,6 +15,7 @@ import org.webrtc.MediaStream
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Native WebRTC DataChannel negotiation compatible with PeerJS 1.5.x.
@@ -46,6 +47,7 @@ class PeerJsWebRtcManager(
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
+    private val earlyCandidates = ConcurrentHashMap<String, CopyOnWriteArrayList<IceCandidate>>
     private val factory: PeerConnectionFactory
 
     init {
@@ -177,6 +179,7 @@ class PeerJsWebRtcManager(
         val peerConnection = factory.createPeerConnection(config, observer)
             ?: throw IllegalStateException("A fábrica WebRTC não criou o PeerConnection.")
         val session = Session(remoteId, connectionId, peerConnection)
+        earlyCandidates.remove(connectionId)?.let { session.pendingCandidates.addAll(it) }
         sessions[connectionId] = session
         return session
     }
@@ -252,14 +255,18 @@ class PeerJsWebRtcManager(
     }
 
     private fun handleCandidate(remoteId: String, connectionId: String, payload: JSONObject) {
-        val session = sessions[connectionId] ?: return
-        if (session.peerId != remoteId) return
+        val session = sessions[connectionId]
         val json = payload.optJSONObject("candidate") ?: return
         val candidate = IceCandidate(
             json.optString("sdpMid").takeIf { it.isNotBlank() },
             json.optInt("sdpMLineIndex"),
             json.optString("candidate")
         )
+        if (session == null) {
+            earlyCandidates.computeIfAbsent(connectionId) { CopyOnWriteArrayList() }.add(candidate)
+            return
+        }
+        if (session.peerId != remoteId) return
         if (session.remoteDescriptionReady) session.peerConnection.addIceCandidate(candidate)
         else session.pendingCandidates.add(candidate)
     }
@@ -346,6 +353,7 @@ class PeerJsWebRtcManager(
 
     private fun closeSession(session: Session) {
         sessions.remove(session.connectionId)
+        earlyCandidates.remove(session.connectionId)
         try { session.dataChannel?.close() } catch (_: Exception) {}
         try { session.peerConnection.close() } catch (_: Exception) {}
         try { session.peerConnection.dispose() } catch (_: Exception) {}
