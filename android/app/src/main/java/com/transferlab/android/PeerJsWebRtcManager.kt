@@ -11,8 +11,6 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
-import org.webrtc.AudioTrack
-import org.webrtc.VideoTrack
 import org.webrtc.MediaStream
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -118,17 +116,19 @@ class PeerJsWebRtcManager(
     fun handleServerMessage(message: JSONObject) {
         val type = message.optString("type")
         val remoteId = message.optString("src")
+        if (remoteId.isBlank()) return
+        if (type == "LEAVE") {
+            sessions.values.filter { it.peerId == remoteId }.toList().forEach(::closeSession)
+            listener.onPeerDisconnected(remoteId)
+            return
+        }
         val payload = message.optJSONObject("payload") ?: return
         val connectionId = payload.optString("connectionId")
-        if (remoteId.isBlank() || connectionId.isBlank()) return
+        if (connectionId.isBlank()) return
         when (type) {
             "OFFER" -> handleOffer(remoteId, connectionId, payload)
             "ANSWER" -> handleAnswer(remoteId, connectionId, payload)
             "CANDIDATE" -> handleCandidate(remoteId, connectionId, payload)
-            "LEAVE" -> {
-                sessions.values.filter { it.peerId == remoteId }.forEach(::closeSession)
-                listener.onPeerDisconnected(remoteId)
-            }
         }
     }
 
@@ -256,7 +256,7 @@ class PeerJsWebRtcManager(
         if (session.peerId != remoteId) return
         val json = payload.optJSONObject("candidate") ?: return
         val candidate = IceCandidate(
-            json.optString("sdpMid").ifBlank { null },
+            json.optString("sdpMid").takeIf { it.isNotBlank() },
             json.optInt("sdpMLineIndex"),
             json.optString("candidate")
         )
