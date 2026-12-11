@@ -179,7 +179,7 @@ class PeerJsWebRtcManager(
         val peerConnection = factory.createPeerConnection(config, observer)
             ?: throw IllegalStateException("A fábrica WebRTC não criou o PeerConnection.")
         val session = Session(remoteId, connectionId, peerConnection)
-        earlyCandidates.remove(connectionId)?.let { session.pendingCandidates.addAll(it) }
+        earlyCandidates.remove(candidateKey(remoteId, connectionId))?.let { session.pendingCandidates.addAll(it) }
         sessions[connectionId] = session
         return session
     }
@@ -263,7 +263,7 @@ class PeerJsWebRtcManager(
             json.optString("candidate")
         )
         if (session == null) {
-            earlyCandidates.computeIfAbsent(connectionId) { CopyOnWriteArrayList() }.add(candidate)
+            earlyCandidates.computeIfAbsent(candidateKey(remoteId, connectionId)) { CopyOnWriteArrayList() }.add(candidate)
             return
         }
         if (session.peerId != remoteId) return
@@ -272,9 +272,12 @@ class PeerJsWebRtcManager(
     }
 
     private fun flushCandidates(session: Session) {
-        session.pendingCandidates.toList().forEach(session.peerConnection::addIceCandidate)
+        session.pendingCandidates.toList().forEach { session.peerConnection.addIceCandidate(it) }
         session.pendingCandidates.clear()
     }
+
+    private fun candidateKey(remoteId: String, connectionId: String): String =
+        remoteId + "|" + connectionId
 
     private fun attachDataChannel(session: Session, channel: DataChannel) {
         session.dataChannel = channel
@@ -353,7 +356,7 @@ class PeerJsWebRtcManager(
 
     private fun closeSession(session: Session) {
         sessions.remove(session.connectionId)
-        earlyCandidates.remove(session.connectionId)
+        earlyCandidates.remove(candidateKey(session.peerId, session.connectionId))
         try { session.dataChannel?.close() } catch (_: Exception) {}
         try { session.peerConnection.close() } catch (_: Exception) {}
         try { session.peerConnection.dispose() } catch (_: Exception) {}
