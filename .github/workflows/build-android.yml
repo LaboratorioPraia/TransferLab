@@ -7,6 +7,10 @@ on:
     branches: [feature/0.5.0-identity-device-controls-android]
     paths: ["android/**", ".github/workflows/build-android.yml"]
   workflow_dispatch:
+concurrency:
+  group: transferlab-android-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
