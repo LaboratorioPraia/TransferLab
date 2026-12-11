@@ -6,7 +6,7 @@ Este é um aplicativo Android nativo em Kotlin + Jetpack Compose. Não é um Web
 
 - Projeto Android/Gradle e interface branca/azul.
 - Identificador local persistido em SharedPreferences.
-- Cliente WebSocket compatível com o envelope de sinalização PeerJS 1.5.4.
+- Cliente WebSocket compatível com o envelope de sinalização PeerJS 1.5.5.
 - Registro do identificador Android no servidor público PeerJS.
 - Heartbeat de sinalização e reconexão automática com espera progressiva.
 - Tratamento de código já utilizado e erro de chave.
