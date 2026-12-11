@@ -33,7 +33,10 @@ private val Canvas = Color(0xFFF6F8FC)
 
 class MainActivity : ComponentActivity() {
     private val signalingStatus = mutableStateOf("Conectando ao servidor PeerJS…")
+    private val p2pStatus = mutableStateOf("Aguardando conexão direta")
+    private val targetPeerId = mutableStateOf("")
     private var signalingClient: PeerJsSignalingClient? = null
+    private var webRtcManager: PeerJsWebRtcManager? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,7 +45,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("device_id", it).apply()
         }
 
-        signalingClient = PeerJsSignalingClient(deviceId, object : PeerJsSignalingClient.Listener {
+        val signal = PeerJsSignalingClient(deviceId, object : PeerJsSignalingClient.Listener {
             override fun onState(state: PeerJsSignalingClient.State, detail: String?) {
                 signalingStatus.value = when (state) {
                     PeerJsSignalingClient.State.CONNECTING -> "Conectando ao servidor PeerJS…"
@@ -58,19 +61,57 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onServerMessage(message: org.json.JSONObject) {
-                // PeerJS OFFER/ANSWER/CANDIDATE messages are handled by the WebRTC layer in the next milestone.
+                webRtcManager?.handleServerMessage(message)
             }
-        }).also { it.connect() }
+        })
+        signalingClient = signal
+        webRtcManager = PeerJsWebRtcManager(
+            this,
+            deviceId,
+            "TransferLab Android",
+            signal,
+            object : PeerJsWebRtcManager.Listener {
+                override fun onStatus(message: String) {
+                    runOnUiThread { p2pStatus.value = message }
+                }
+                override fun onPeerConnected(peerId: String, peerName: String) {
+                    runOnUiThread { p2pStatus.value = "Conectado: $peerName · $peerId" }
+                }
+                override fun onPeerDisconnected(peerId: String) {
+                    runOnUiThread {
+                        p2pStatus.value = "Dispositivo desconectado: $peerId"
+                    }
+                }
+            }
+        )
+        signal.connect()
 
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(
                 primary = Blue, background = Canvas, surface = Color.White,
                 onBackground = Ink, onSurface = Ink
-            )) { TransferLabHome(deviceId, signalingStatus.value) }
+            )) {
+                TransferLabHome(
+                    deviceId = deviceId,
+                    signalingStatus = signalingStatus.value,
+                    p2pStatus = p2pStatus.value,
+                    targetPeerId = targetPeerId.value,
+                    onTargetPeerIdChange = { targetPeerId.value = it },
+                    onConnect = {
+                        try {
+                            webRtcManager?.connectTo(targetPeerId.value)
+                        } catch (error: Exception) {
+                            p2pStatus.value = error.message ?: "Não foi possível iniciar a conexão."
+                        }
+                    }
+                )
+            }
         }
     }
 
     override fun onDestroy() {
+        webRtcManager?.close()
+        webRtcManager = null
         signalingClient?.close()
         signalingClient = null
         super.onDestroy()
@@ -78,12 +119,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TransferLabHome(deviceId: String, signalingStatus: String) {
+private fun TransferLabHome(
+    deviceId: String,
+    signalingStatus: String,
+    p2pStatus: String,
+    targetPeerId: String,
+    onTargetPeerIdChange: (String) -> Unit,
+    onConnect: () -> Unit
+) {
     val clipboard = LocalClipboardManager.current
     Surface(Modifier.fillMaxSize(), color = Canvas) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("TransferLab", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -119,24 +167,40 @@ private fun TransferLabHome(deviceId: String, signalingStatus: String) {
                 colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Sinalização", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (signalingStatus == "Servidor PeerJS conectado") "Online" else "Status",
-                            color = Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium
-                        )
-                    }
+                    Text("Sinalização", fontWeight = FontWeight.SemiBold)
                     Text(signalingStatus, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "O Android já registra seu código no servidor de sinalização. O canal direto WebRTC e a transferência de arquivos ainda estão em desenvolvimento.",
-                        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
+                    Text("Canal direto", fontWeight = FontWeight.SemiBold)
+                    Text(p2pStatus, color = Blue, fontSize = 13.sp)
+                }
+            }
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Conectar a um computador", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = targetPeerId,
+                        onValueChange = onTargetPeerIdChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Código do TransferLab Windows") },
+                        placeholder = { Text("Cole o código do computador") }
                     )
+                    Button(
+                        onClick = onConnect,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = signalingStatus == "Servidor PeerJS conectado" && targetPeerId.isNotBlank()
+                    ) {
+                        Text("Conectar")
+                    }
                 }
             }
             Text("Módulos em desenvolvimento", fontWeight = FontWeight.SemiBold, color = Ink)
-            FeatureRow(Icons.Outlined.Send, "Enviar e receber", "Transferências diretas com confirmação de blocos")
-            FeatureRow(Icons.Outlined.FolderOpen, "Pastas monitoradas", "Envio automático para dispositivos autorizados")
-            FeatureRow(Icons.Outlined.History, "Histórico", "Registros, progresso e cancelamento")
+            FeatureRow(Icons.Outlined.Send, "Enviar e receber", "A transferência de arquivos ainda não foi ativada")
+            FeatureRow(Icons.Outlined.FolderOpen, "Pastas monitoradas", "Envio automático em uma próxima etapa")
+            FeatureRow(Icons.Outlined.History, "Histórico", "Registros e cancelamento em desenvolvimento")
             Spacer(Modifier.weight(1f))
             Text(
                 "ANDROID 0.2.0-DEV · PROTOCOLO 4",
