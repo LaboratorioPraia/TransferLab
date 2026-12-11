@@ -1,5 +1,6 @@
 :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#202938;background:#f6f7f9;font-synthesis:none;font-weight:400;font-optical-sizing:auto;--blue:#0b43e8;--blue-hover:#0738c8;--text:#202938;--muted:#7a8493;--line:#e7eaf0;--surface:#fff;--bg:#f6f7f9;--green:#20a66b}
-*{box-sizing:border-box}
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+input,textarea,select,[contenteditable='true'],.device-info b,.device-info small,.mycode strong,.profile-copy b,.profile-copy small,.filemeta b,.filemeta small,.history-item b,.history-item small,.diagnostic-row small,.history-technical pre{user-select:text;-webkit-user-select:text}
 body{margin:0;background:var(--bg);font-family:Inter,"Segoe UI",Arial,sans-serif}
 button,input,select{font:inherit}
 button{cursor:pointer}

@@ -14,14 +14,20 @@ const deviceFolderWatchers = new Map();
 const watchPending = new Set();
 const watchDelivered = new Map();
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
+const identityPath = () => path.join(app.getPath('userData'), 'device-identity.json');
+const identityBackupPath = () => path.join(app.getPath('userData'), 'device-identity.backup.json');
+const validDeviceId = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ''));
+async function persistIdentity(id) { const dir=path.dirname(identityPath()); await fs.promises.mkdir(dir,{recursive:true}); const temp=identityPath()+'.tmp'; await fs.promises.writeFile(temp,JSON.stringify({deviceId:id,schema:1},null,2),'utf8'); try{await fs.promises.copyFile(identityPath(),identityBackupPath());}catch{} await fs.promises.rename(temp,identityPath()); await fs.promises.copyFile(identityPath(),identityBackupPath()).catch(()=>{}); }
+async function loadPermanentDeviceId() { const identityFiles=[identityPath(),identityBackupPath()];let identityFileExists=false;for(const file of identityFiles){try{await fs.promises.access(file);identityFileExists=true;const v=JSON.parse(await fs.promises.readFile(file,'utf8'));if(validDeviceId(v.deviceId)){if(file!==identityPath())await persistIdentity(v.deviceId);return v.deviceId;}}catch(error){if(error.code!=='ENOENT')identityFileExists=true;}}if(identityFileExists)throw new Error('A identidade permanente do TransferLab está danificada. O aplicativo foi impedido de gerar outro código. Preserve a pasta de dados e solicite recuperação.');try{const old=JSON.parse(await fs.promises.readFile(configPath(),'utf8'));if(validDeviceId(old.deviceId)){await persistIdentity(old.deviceId);return old.deviceId;}}catch(error){if(error.code!=='ENOENT')throw new Error('As configurações antigas estão danificadas e não foi possível confirmar o código anterior. O TransferLab não criará um novo código automaticamente.');}const id=crypto.randomUUID();await persistIdentity(id);return id; }
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
 async function readConfig() {
+  const permanentId = await loadPermanentDeviceId();
   try {
     const stored = JSON.parse(await fs.promises.readFile(configPath(), 'utf8'));
-    const merged = { ...defaults(), ...stored };
+    const merged = { ...defaults(), ...stored, deviceId: permanentId };
     if ((stored.settingsVersion || 0) < 5) {
       merged.deviceAliases = merged.deviceAliases || {};
       merged.deviceReceiveFolders = merged.deviceReceiveFolders || {};
@@ -42,10 +48,12 @@ async function readConfig() {
       await fs.promises.writeFile(configPath(), JSON.stringify(merged, null, 2), 'utf8');
     }
     return merged;
-  } catch {
-    const initial = defaults();
+  } catch (error) {
+    const initial = { ...defaults(), deviceId: permanentId };
     await fs.promises.mkdir(path.dirname(configPath()), { recursive: true });
+    try { await fs.promises.copyFile(configPath(), configPath() + '.corrupt-' + Date.now() + '.bak'); } catch {}
     await fs.promises.writeFile(configPath(), JSON.stringify(initial, null, 2), 'utf8');
+    await appendLog({ level: 'error', event: 'settings-recovered-with-identity-preserved', details: { message: error.message, deviceId: permanentId } });
     return initial;
   }
 }
@@ -161,6 +169,8 @@ function createWindow() {
   win.setMenu(null);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
+  win.on('maximize', () => win.webContents.send('window-maximized', true));
+  win.on('unmaximize', () => win.webContents.send('window-maximized', false));
   win.on('close', event => { if (!isQuitting) { event.preventDefault(); win.hide(); } });
   createTray();
 }
@@ -210,7 +220,7 @@ app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
 app.on('before-quit', () => { isQuitting = true; for (const entry of deviceFolderWatchers.values()) { entry.active = false; try { entry.watcher?.close(); } catch {} clearInterval(entry.poll); } deviceFolderWatchers.clear(); for (const [key, timer] of transferDialogs) { if (key.endsWith(':timer')) clearTimeout(timer); else if (timer && !timer.isDestroyed()) timer.close(); } transferDialogs.clear(); if (tray) { tray.destroy(); tray = null; } });
 app.on('window-all-closed', () => {});
 
-ipcMain.handle('window-control', async (_e, action) => { if (!win) return false; if (action === 'minimize') win.minimize(); else if (action === 'hide') win.hide(); else if (action === 'close') win.hide(); return true; });
+ipcMain.handle('window-control', async (_e, action) => { if (!win) return false; if (action === 'minimize') win.minimize(); else if (action === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } else if (action === 'hide') win.hide(); else if (action === 'close') win.hide(); return { ok: true, maximized: win.isMaximized() }; });
 ipcMain.handle('transfer-dialog', async (_e, payload) => { showTransferDialog(payload || {}); return true; });
 ipcMain.handle('cancel-transfer', async (_e, transferId) => { if (!win || win.isDestroyed() || !transferId) return false; win.webContents.send('transfer-cancel-request', String(transferId)); return true; });
 ipcMain.handle('history-list', async () => (await readHistory()).slice().reverse());
@@ -301,7 +311,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
   return c;
