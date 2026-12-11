@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('transferAPI', {
   downloadUpdate: (assetUrl, checksumUrl, version) => ipcRenderer.invoke('download-update', assetUrl, checksumUrl, version),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   windowControl: action => ipcRenderer.invoke('window-control', action),
+  onWindowMaximized: callback => { ipcRenderer.removeAllListeners('window-maximized'); ipcRenderer.on('window-maximized', (_event, value) => callback(!!value)); },
   transferDialog: payload => ipcRenderer.invoke('transfer-dialog', payload),
   cancelTransfer: id => ipcRenderer.invoke('cancel-transfer', id),
   onTransferCancel: callback => { ipcRenderer.removeAllListeners('transfer-cancel-request'); ipcRenderer.on('transfer-cancel-request', (_event, id) => callback(id)); },
