@@ -16,7 +16,7 @@ object TransferProtocol {
     const val FILE_COMPLETE = "file-complete"
     const val HEARTBEAT = "heartbeat"
     const val HEARTBEAT_ACK = "heartbeat-ack"
-    const val FILE_CANCEL = "file-cancel"
+    const val FILE_ABORT = "file-abort"
     val capabilities = setOf("heartbeat-v1", "cancel-v1")
 }
 
