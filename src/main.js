@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -10,6 +10,8 @@ let win;
 let tray = null;
 const transferDialogs = new Map();
 let isQuitting = false;
+const logSessionId = crypto.randomUUID();
+let logSequence = 0;
 const deviceFolderWatchers = new Map();
 const watchPending = new Set();
 const watchDelivered = new Map();
@@ -22,7 +24,7 @@ async function loadPermanentDeviceId() { const identityFiles=[identityPath(),ide
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], theme: 'system', receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
 async function readConfig() {
   const permanentId = await loadPermanentDeviceId();
   try {
@@ -148,7 +150,16 @@ async function migrateHistoryFromLogs() {
 async function appendLog(entry) {
   const file = logFile();
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.appendFile(file, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n', 'utf8');
+  try {
+    const stat = await fs.promises.stat(file);
+    if (stat.size > 5 * 1024 * 1024) {
+      const previous = file + '.1';
+      await fs.promises.rm(previous, { force: true });
+      await fs.promises.rename(file, previous);
+    }
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const record = { at: new Date().toISOString(), sequence: ++logSequence, sessionId: logSessionId, pid: process.pid, appVersion: app.getVersion(), ...entry };
+  await fs.promises.appendFile(file, JSON.stringify(record) + '\n', 'utf8');
 }
 function createTray() {
   if (tray) return;
@@ -164,10 +175,11 @@ function createTray() {
   tray.on('double-click', () => { if (win) { win.show(); win.focus(); } });
 }
 function createWindow() {
-  win = new BrowserWindow({ width: 1180, height: 820, minWidth: 900, minHeight: 640, backgroundColor: '#f6f7f9', show: false, frame: false,
+  win = new BrowserWindow({ width: 1180, height: 820, minWidth: 900, minHeight: 640, backgroundColor: nativeTheme.shouldUseDarkColors ? '#111827' : '#f6f7f9', show: false, frame: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.setMenu(null);
   win.loadFile(path.join(__dirname, 'index.html'));
+  nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.webContents.send('native-theme-updated', nativeTheme.shouldUseDarkColors); });
   win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
   win.on('maximize', () => win.webContents.send('window-maximized', true));
   win.on('unmaximize', () => win.webContents.send('window-maximized', false));
@@ -209,6 +221,8 @@ if (!singleInstance) {
 } else {
 app.whenReady().then(async () => {
   const cfg = await readConfig();
+  nativeTheme.themeSource = ['system', 'light', 'dark'].includes(cfg.theme) ? cfg.theme : 'system';
+  await appendLog({ level: 'info', event: 'application-started', details: { theme: cfg.theme || 'system', platform: process.platform, arch: process.arch } });
   await cleanupStalePartialFiles(cfg);
   await migrateHistoryFromLogs();
   app.setLoginItemSettings({ openAtLogin: cfg.autoStart !== false, args: ['--hidden'] });
@@ -311,9 +325,11 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices', 'theme']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  if (allowed.theme && !['system', 'light', 'dark'].includes(allowed.theme)) throw new Error('Tema inválido.');
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
+  if (allowed.theme) nativeTheme.themeSource = allowed.theme === 'system' ? 'system' : allowed.theme;
   return c;
 });
 ipcMain.handle('store-peer-token', async (_e, receiverId, token) => { const c = await readConfig(); const peerTokens = { ...(c.peerTokens || {}), [String(receiverId)]: String(token) }; await writeConfig({ peerTokens }); return true; });
@@ -544,13 +560,14 @@ ipcMain.handle('diagnostic-self-test', async () => {
   try { await appendLog({ level: 'info', event: 'diagnostic-self-test' }); result.logWritable = true; } catch (e) { result.logError = e.message; }
   return { ...result, appVersion: app.getVersion(), platform: process.platform, arch: process.arch, freeMemory: os.freemem(), totalMemory: os.totalmem(), background: { trayActive: !!tray, folderWatcherActive: deviceFolderWatchers.size > 0, folderRescanActive: [...deviceFolderWatchers.values()].some(entry => !!entry.poll), autoStartEnabled: !!app.getLoginItemSettings().openAtLogin } };
 });
-ipcMain.handle('diagnostic-read-logs', async () => { try { return (await fs.promises.readFile(logFile(), 'utf8')).trim().split('\n').filter(Boolean).slice(-500).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } }); } catch { return []; } });
+ipcMain.handle('diagnostic-read-logs', async () => { try { const files = [logFile() + '.1', logFile()]; const all = []; for (const file of files) { try { all.push(...(await fs.promises.readFile(file, 'utf8')).trim().split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } })); } catch (error) { if (error.code !== 'ENOENT') throw error; } } return all.slice(-3000); } catch { return []; } });
 ipcMain.handle('diagnostic-log', async (_e, entry) => { try { await appendLog({ level: entry.level || 'info', event: String(entry.event || 'client-log').slice(0, 120), details: entry.details || null }); return true; } catch { return false; } });
 ipcMain.handle('export-diagnostic-report', async (_e, report) => {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = await dialog.showSaveDialog(win, { defaultPath: 'TransferLab-diagnostico-' + stamp + '.json', filters: [{ name: 'Relatório JSON', extensions: ['json'] }] });
   if (target.canceled || !target.filePath) return { canceled: true };
   const logs = await readLogs();
-  await fs.promises.writeFile(target.filePath, JSON.stringify({ ...report, logs }, null, 2), 'utf8');
+  const rotated = await fs.promises.readFile(logFile() + '.1', 'utf8').catch(() => '');
+  await fs.promises.writeFile(target.filePath, JSON.stringify({ ...report, logs: [...rotated.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } }), ...logs] }, null, 2), 'utf8');
   return { canceled: false, path: target.filePath };
 });
