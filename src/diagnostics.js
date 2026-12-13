@@ -40,5 +40,6 @@
   const run=document.getElementById('runDiagnostics'),exportButton=document.getElementById('exportDiagnostic');
   if(run)run.addEventListener('click',async()=>{run.disabled=true;run.textContent='Analisando…';try{await window.runTransferLabDiagnostics(window.transferPeer,window.transferConnection);}catch(e){await log('error','diagnostic-execution-failed',{message:e.message,stack:e.stack});alert('Falha no diagnóstico: '+e.message);}finally{run.disabled=false;run.textContent='Executar autodiagnóstico';}});
   if(exportButton)exportButton.addEventListener('click',async()=>{try{if(!lastReport)await window.runTransferLabDiagnostics(window.transferPeer,window.transferConnection);const result=await window.transferAPI.exportDiagnosticReport(lastReport);if(!result.canceled)alert('Relatório salvo em: '+result.path);}catch(e){alert('Falha ao exportar o relatório: '+e.message);}});
+  const logsButton=document.getElementById('exportLogs');if(logsButton)logsButton.addEventListener('click',async()=>{try{const logs=await window.transferAPI.diagnosticReadLogs();const report={product:'TransferLab',type:'advanced-event-log',exportedAt:new Date().toISOString(),entries:logs};const result=await window.transferAPI.exportDiagnosticReport(report);if(!result.canceled)alert('Log avançado salvo em: '+result.path);}catch(e){alert('Falha ao exportar o log: '+e.message);}});
  });
 })();
