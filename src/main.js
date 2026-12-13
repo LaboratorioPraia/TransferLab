@@ -147,6 +147,13 @@ async function migrateHistoryFromLogs() {
   await writeHistory(migrated);
   await appendLog({ level: 'info', event: 'history-migrated-from-legacy-logs', details: { imported: migrated.length } });
 }
+function sanitizeLogValue(value, key = '') {
+  if (/^(path|folder|file|filename|sourcePath|finalPath|name)$/i.test(key)) return '[oculto por privacidade]';
+  if (Array.isArray(value)) return value.map(item => sanitizeLogValue(item));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, sanitizeLogValue(childValue, childKey)]));
+  if (typeof value === 'string') return value.replace(/[A-Z]:\\\\(?:[^\\\\\r\n]+\\\\)*[^\\\\\r\n]*/gi, '[caminho local oculto]');
+  return value;
+}
 async function appendLog(entry) {
   const file = logFile();
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
@@ -158,7 +165,8 @@ async function appendLog(entry) {
       await fs.promises.rename(file, previous);
     }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const record = { at: new Date().toISOString(), sequence: ++logSequence, sessionId: logSessionId, pid: process.pid, appVersion: app.getVersion(), ...entry };
+  const safeEntry = { ...entry, details: sanitizeLogValue(entry.details || null) };
+  const record = { at: new Date().toISOString(), sequence: ++logSequence, sessionId: logSessionId, pid: process.pid, appVersion: app.getVersion(), ...safeEntry };
   await fs.promises.appendFile(file, JSON.stringify(record) + '\n', 'utf8');
 }
 function createTray() {
@@ -568,6 +576,7 @@ ipcMain.handle('export-diagnostic-report', async (_e, report) => {
   if (target.canceled || !target.filePath) return { canceled: true };
   const logs = await readLogs();
   const rotated = await fs.promises.readFile(logFile() + '.1', 'utf8').catch(() => '');
-  await fs.promises.writeFile(target.filePath, JSON.stringify({ ...report, logs: [...rotated.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } }), ...logs] }, null, 2), 'utf8');
+  const payload = report?.type === 'advanced-event-log' ? report : { ...report, logs: [...rotated.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } }), ...logs] };
+  await fs.promises.writeFile(target.filePath, JSON.stringify(payload, null, 2), 'utf8');
   return { canceled: false, path: target.filePath };
 });
