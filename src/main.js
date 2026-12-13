@@ -151,7 +151,7 @@ function sanitizeLogValue(value, key = '') {
   if (/^(path|folder|file|filename|sourcePath|finalPath|name)$/i.test(key)) return '[oculto por privacidade]';
   if (Array.isArray(value)) return value.map(item => sanitizeLogValue(item));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, sanitizeLogValue(childValue, childKey)]));
-  if (typeof value === 'string') return value.replace(/[A-Z]:\\\\(?:[^\\\\\r\n]+\\\\)*[^\\\\\r\n]*/gi, '[caminho local oculto]');
+  if (typeof value === 'string') return value.replace(/[A-Z]:[^\r\n]*/gi, '[caminho local oculto]');
   return value;
 }
 async function appendLog(entry) {
