@@ -1,5 +1,6 @@
 :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#202938;background:#f6f7f9;font-synthesis:none;font-weight:400;font-optical-sizing:auto;--blue:#0b43e8;--blue-hover:#0738c8;--text:#202938;--muted:#7a8493;--line:#e7eaf0;--surface:#fff;--bg:#f6f7f9;--green:#20a66b}
-*{box-sizing:border-box}
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+input,textarea,select,[contenteditable='true'],.device-info b,.device-info small,.mycode strong,.profile-copy b,.profile-copy small,.filemeta b,.filemeta small,.history-item b,.history-item small,.diagnostic-row small,.history-technical pre{user-select:text;-webkit-user-select:text}
 body{margin:0;background:var(--bg);font-family:Inter,"Segoe UI",Arial,sans-serif}
 button,input,select{font:inherit}
 button{cursor:pointer}
@@ -144,3 +145,20 @@ footer span{padding:0 6px;color:#c0c6cf}
 .folder-current{font-size:9px;color:#8b95a3;overflow-wrap:anywhere;line-height:1.5}
 @media(max-width:1050px){main{padding:25px 24px}.sidebar{width:210px;flex-basis:210px}.grid{grid-template-columns:1fr}.receive .mycode strong{font-size:21px}}
 @media(max-width:760px){.app{display:block}.sidebar{width:100%;padding:14px 16px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 14px}.nav-caption,.sidebottom{display:none}.sidebar nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.nav{justify-content:center;padding:10px 5px;font-size:9px;gap:5px;flex-direction:column}.nav-icon{font-size:14px}main{padding:22px 16px}.profile-copy{display:none}header{margin-bottom:22px}h1{font-size:24px}.device-card{grid-template-columns:1fr}.device-actions{justify-content:flex-start}.section-intro{align-items:flex-start;flex-direction:column}}
+
+:root[data-theme='dark']{color-scheme:dark;--text:#e5eaf2;--muted:#9aa7b8;--line:#303b4d;--surface:#1b2432;--bg:#111827;--green:#35c58a}
+:root[data-theme='dark'] body,:root[data-theme='dark'] .app{background:var(--bg);color:var(--text)}
+:root[data-theme='dark'] .sidebar,:root[data-theme='dark'] .panel,:root[data-theme='dark'] .device-card{background:var(--surface);border-color:var(--line)}
+:root[data-theme='dark'] .brand,:root[data-theme='dark'] h1,:root[data-theme='dark'] h2,:root[data-theme='dark'] .profile b,:root[data-theme='dark'] .setting b,:root[data-theme='dark'] .device-info b,:root[data-theme='dark'] .filemeta b,:root[data-theme='dark'] .history-item b,:root[data-theme='dark'] .dropzone b{color:#e5eaf2}
+:root[data-theme='dark'] .light,:root[data-theme='dark'] p,:root[data-theme='dark'] .fieldlabel,:root[data-theme='dark'] .profile small,:root[data-theme='dark'] .nav,:root[data-theme='dark'] .sidebottom,:root[data-theme='dark'] .hint,:root[data-theme='dark'] .device-info small,:root[data-theme='dark'] .filemeta small,:root[data-theme='dark'] .history-item small{color:#a3afc0}
+:root[data-theme='dark'] input,:root[data-theme='dark'] select,:root[data-theme='dark'] .secondary,:root[data-theme='dark'] .window-actions button,:root[data-theme='dark'] .update-button{background:#202b3b;border-color:#3a4659;color:#e5eaf2}
+:root[data-theme='dark'] input::placeholder{color:#8190a4}
+:root[data-theme='dark'] .nav.active,:root[data-theme='dark'] .nav:hover,:root[data-theme='dark'] .iconbox.pale,:root[data-theme='dark'] .uploadicon,:root[data-theme='dark'] .fileicon{background:#23365d;color:#a9c2ff}
+:root[data-theme='dark'] .dropzone,:root[data-theme='dark'] .mycode,:root[data-theme='dark'] .notice,:root[data-theme='dark'] .counter,:root[data-theme='dark'] .tag,:root[data-theme='dark'] .history-technical pre{background:#202b3b;border-color:#3a4659;color:#c5cfdd}
+:root[data-theme='dark'] .mycode strong,:root[data-theme='dark'] .device-folders summary,:root[data-theme='dark'] .folder-setting-heading{color:#e5eaf2}
+:root[data-theme='dark'] .device-card.offline{background:#182231}
+:root[data-theme='dark'] .device-card.selected{background:#1c2b45;border-color:#4768a7}
+:root[data-theme='dark'] .bar{background:#354154}
+:root[data-theme='dark'] .history-status{background:#293548;color:#c4cfdf}
+:root[data-theme='dark'] .toast{background:#e5eaf2;color:#172033}
+:root[data-theme='dark'] .divider,:root[data-theme='dark'] .setting,:root[data-theme='dark'] .transferrow{border-color:var(--line);background:transparent}

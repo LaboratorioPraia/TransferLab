@@ -32,8 +32,9 @@
     <div class="profile-copy"><b id="deviceName">Meu computador</b><small>Este dispositivo</small></div>
     <div class="window-actions">
      <button id="updateButton" class="update-button" title="Verificar atualizações" aria-label="Verificar atualizações">↻<i id="updateDot"></i></button>
-     <button id="minimizeWindow" aria-label="Minimizar">−</button>
-     <button id="hideWindow" aria-label="Ocultar">×</button>
+     <button id="minimizeWindow" aria-label="Minimizar" title="Minimizar">−</button>
+     <button id="maximizeWindow" aria-label="Maximizar" title="Maximizar">□</button>
+     <button id="hideWindow" aria-label="Ocultar" title="Ocultar">×</button>
     </div>
    </div>
   </header>
@@ -68,11 +69,11 @@
   </section>
   <section id="tab-settings" class="tab">
    <div class="section-intro"><div><div class="eyebrow">PREFERÊNCIAS</div><h2>Configurações</h2><p>Ajuste o comportamento geral do TransferLab.</p></div></div>
-   <article class="panel"><h2>Recebimento</h2><p>Defina a pasta padrão. Se uma conexão tiver um destino próprio, ele terá prioridade.</p><div class="setting"><div><b>Pasta padrão de recebimento</b><p>Usada quando não houver uma pasta exclusiva configurada para o computador de origem.</p></div><button id="chooseReceiveFolder" class="secondary">Escolher pasta</button></div><input id="receiveFolder" class="fullinput" readonly placeholder="Pasta padrão de recebimento"><div class="setting"><div><b>Iniciar com o Windows</b><p>Abre o TransferLab automaticamente ao entrar no Windows.</p></div><input type="checkbox" id="autoStart"></div></article>
-   <article class="panel"><div class="panelhead"><div><h2>Diagnóstico</h2><p>Verifique os serviços locais, sinalização e canais de comunicação.</p></div></div><div class="setting"><div><b>Autodiagnóstico do aplicativo</b><p>Gera um relatório técnico para identificar problemas.</p></div><button id="runDiagnostics" class="primary">Executar diagnóstico</button></div><div id="diagnosticSummary" class="notice">Execute a análise para gerar um relatório técnico.</div><div id="diagnosticResults" class="diagnostic-results"></div><button id="exportDiagnostic" class="secondary">Exportar relatório JSON</button></article>
+   <article class="panel"><h2>Recebimento</h2><p>Defina a pasta padrão. Se uma conexão tiver um destino próprio, ele terá prioridade.</p><div class="setting"><div><b>Pasta padrão de recebimento</b><p>Usada quando não houver uma pasta exclusiva configurada para o computador de origem.</p></div><button id="chooseReceiveFolder" class="secondary">Escolher pasta</button></div><input id="receiveFolder" class="fullinput" readonly placeholder="Pasta padrão de recebimento"><div class="setting"><div><b>Iniciar com o Windows</b><p>Abre o TransferLab automaticamente ao entrar no Windows.</p></div><input type="checkbox" id="autoStart"></div><div class="setting"><div><b>Aparência</b><p>Use o tema do Windows ou escolha uma aparência fixa.</p></div><select id="themeMode" aria-label="Tema do aplicativo"><option value="system">Seguir o Windows</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></article>
+   <article class="panel"><div class="panelhead"><div><h2>Diagnóstico</h2><p>Verifique os serviços locais, sinalização e canais de comunicação.</p></div></div><div class="setting"><div><b>Autodiagnóstico do aplicativo</b><p>Gera um relatório técnico para identificar problemas.</p></div><button id="runDiagnostics" class="primary">Executar diagnóstico</button></div><div id="diagnosticSummary" class="notice">Execute a análise para gerar um relatório técnico.</div><div id="diagnosticResults" class="diagnostic-results"></div><button id="exportDiagnostic" class="secondary">Exportar relatório JSON</button> <button id="exportLogs" class="secondary">Exportar log avançado</button><p class="hint">O log registra eventos técnicos, horários e estados de conexão. Nomes de arquivos e caminhos locais são ocultados nos novos registros; IDs dos dispositivos permanecem para correlacionar as tentativas.</p></article>
    <article class="panel danger-panel"><h2>Dados locais</h2><p>Remove configurações, dispositivos confiáveis, histórico e logs. Os arquivos recebidos permanecem intactos.</p><button id="clearAppData" class="danger-button">Apagar dados locais e reiniciar</button></article>
   </section>
-  <footer>TransferLab <span>•</span> Versão 0.4.0 · Conexões independentes</footer>
+  <footer>TransferLab <span>•</span> Versão 0.4.1 · Reconexão inteligente e diagnóstico avançado</footer>
  </main>
 </div>
 <div id="toast" class="toast"></div>

@@ -1,3 +1,7 @@
+# TransferLab 0.5.0 — identidade protegida e gerenciamento de dispositivos
+
+Esta versão adiciona persistência e backup separados para a identidade permanente, controles de reconexão e remoção de dispositivos, renomeação de dispositivos offline, maximizar/restaurar a janela e bloqueio de seleção acidental de texto. O cliente Android será desenvolvido como aplicativo nativo separado que compartilha o protocolo de transferência; não é um empacotamento Electron.
+
 # TransferLab 0.3.2 — estabilidade de reconexão PeerJS
 
 Aplicativo Windows para transferência de arquivos entre computadores usando PeerJS/WebRTC DataChannel.
