@@ -14,6 +14,15 @@ let knownDevicesQueue=Promise.resolve();
 const pendingAccept=new Map(), pendingComplete=new Map(), pendingChunk=new Map(), expectedSizes=new Map(), rejectionReasons=new Map();
 const $=id=>document.getElementById(id);
 const log=(level,event,details={})=>window.transferAPI.diagnosticLog({level,event,details}).catch(()=>false);
+const peerErrorLogState=new Map();
+function logPeerError(type,message){
+ const target=String(message||'').match(/peer ([0-9a-f-]{16,})/i)?.[1]||'global';
+ const key=type+':'+target,now=Date.now(),prior=peerErrorLogState.get(key);
+ if(prior&&now-prior.lastAt<60000){prior.suppressed++;return;}
+ const suppressed=prior?.suppressed||0;
+ peerErrorLogState.set(key,{lastAt:now,suppressed:0});
+ log(type==='peer-unavailable'?'info':'warning','peerjs-error',{type,message,targetPeerId:target==='global'?null:target,suppressedSinceLastLog:suppressed});
+}
 const toast=message=>{const el=$('toast');if(!el)return;el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),4500);};
 function fmt(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<u.length-1);return n.toFixed(1)+' '+u[i];}
 function row(name,size,direction,deviceName=''){const el=document.createElement('div');el.className='transferrow';el.innerHTML='<div class="fileicon">'+(direction==='send'?'↑':'↓')+'</div><div class="filemeta"><b></b><small></small><div class="bar"><i></i></div></div><span class="percent">0%</span>';el.querySelector('b').textContent=name;el.querySelector('small').textContent=fmt(size)+' · '+(deviceName?deviceName+' · ':'')+(direction==='send'?'Aguardando confirmação':'Recebendo');const host=$('activityList');host.classList.remove('empty');if(host.querySelector('.empty'))host.innerHTML='';host.appendChild(el);transfers++;$('transferCount').textContent=transfers+' itens';return{bar:el.querySelector('.bar i'),pct:el.querySelector('.percent'),meta:el.querySelector('small')};}
@@ -44,7 +53,7 @@ async function init(){
   peer=new Peer(deviceInfo.id,PEER_OPTIONS);window.transferPeer=peer;
   peer.on('open',id=>{if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}peerReconnectDelay=2000;$('myId').textContent=id;$('connectionState').textContent='Disponível para conectar';for(const session of sessions.values())if(session.connection.open&&session.remoteCapabilities.includes('heartbeat-v1')&&Date.now()-session.lastPongAt<22000)session.health='connected';renderSessions();setConnected(!!selectedSession?.connection?.open);log('info','peer-open',{peerId:id});for(const target of autoReconnectPeers)scheduleTargetReconnect(target,500);});
   peer.on('connection',connection=>{attach(connection);});
-  peer.on('error',error=>{const type=String(error.type||'erro');const unavailable=type==='peer-unavailable';console.warn('[TransferLab PeerJS]',type,error.message||'');$('connectionState').textContent=unavailable?'Aguardando dispositivo conhecido':('Serviço de conexão: '+type);log(unavailable?'info':'warning','peerjs-error',{type,message:error.message||String(error),expectedBackgroundRetry:unavailable});if(['network','socket-error','server-error'].includes(type))schedulePeerReconnect();if(!unavailable&&['network','socket-error','server-error','invalid-id','server-error'].includes(type))toast('Serviço de conexão indisponível. O TransferLab continuará tentando em segundo plano.');});
+  peer.on('error',error=>{const type=String(error.type||'erro');const unavailable=type==='peer-unavailable';console.warn('[TransferLab PeerJS]',type,error.message||'');$('connectionState').textContent=unavailable?'Aguardando dispositivo conhecido':('Serviço de conexão: '+type);logPeerError(type,error.message||String(error));if(['network','socket-error','server-error'].includes(type))schedulePeerReconnect();if(!unavailable&&['network','socket-error','server-error','invalid-id','server-error'].includes(type))toast('Serviço de conexão indisponível. O TransferLab continuará tentando em segundo plano.');});
   peer.on('disconnected',()=>{$('connectionState').textContent='Sinalização desconectada; verificando canais e recuperando…';log('warning','peer-disconnected',{sessions:sessions.size});for(const session of [...sessions.values()]){if(session.connection.open&&session.remoteCapabilities.includes('heartbeat-v1')&&Date.now()-session.lastPongAt<22000){session.health='degraded';continue;}const stale=session.connection;try{stale.close();}catch{}releaseConnection(stale,'A sinalização foi perdida e o canal não possui monitoramento ativo. Sessão descartada.');}renderSessions();setConnected(!!selectedSession?.connection?.open);schedulePeerReconnect();});
   peer.on('close',()=>{$('connectionState').textContent='Serviço de conexão encerrado';for(const session of [...sessions.values()]){try{session.connection.close();}catch{}releaseConnection(session.connection,'O serviço de sinalização foi encerrado.');}log('error','peer-closed',{});});
   window.addEventListener('offline',()=>{log('warning','network-offline',{online:false});$('connectionState').textContent='Sem rede · aguardando retorno';for(const session of [...sessions.values()]){try{session.connection.close();}catch{}releaseConnection(session.connection,'A rede deste computador foi interrompida.');}});
@@ -60,7 +69,7 @@ async function init(){
   if(!watch.ok)log('warning','device-folder-watch-not-started',{reason:watch.reason||'unknown',results:watch.results||[]});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
-function releaseConnection(connection,reason='Conexão encerrada.') {
+function releaseConnection(connection,reason='Conexão encerrada.',suppressAutoReconnect=false) {
  const session=sessionFor(connection);if(!session||session.released)return;
  session.released=true;session.health='lost';clearTimeout(session.openTimer);clearTimeout(session.handshakeTimer);clearInterval(session.heartbeatTimer);
  const remoteId=session.remoteDevice?.id||connection.peer||null;
@@ -69,9 +78,9 @@ function releaseConnection(connection,reason='Conexão encerrada.') {
  session.transferIds.clear();if(sessions.get(String(connection.peer))===session)sessions.delete(String(connection.peer));
  if(selectedSession===session){const next=[...sessions.values()].find(x=>x.connection.open&&x.remoteDevice&&x.health!=='lost')||null;selectSession(next);}else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
  log('warning','connection-session-released',{peer:remoteId,reason});
- if(remoteId&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId),2500);
+ if(remoteId&&!suppressAutoReconnect&&!session.suppressAutoReconnect&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId));
 }
-function attach(connection){
+function attach(connection,options={}){
  const key=String(connection.peer);if(manuallyRemovedPeers.has(key)){try{connection.close();}catch{}log('info','incoming-connection-rejected-forgotten-device',{peer:key});return null;}const existing=sessions.get(key);autoReconnectPeers.add(key);
  if(existing&&existing.connection!==connection&&(existing.connection.open||existing.connection.opening)){
   const preferredInitiator=String(deviceInfo.id).localeCompare(String(connection.peer))<=0?String(deviceInfo.id):String(connection.peer);
@@ -80,7 +89,7 @@ function attach(connection){
   if(existingInitiator===preferredInitiator||newInitiator!==preferredInitiator){try{connection.close();}catch{}return existing;}
   releaseConnection(existing.connection,'Sessão duplicada substituída pela conexão iniciada pelo dispositivo prioritário.');try{existing.connection.close();}catch{}
  }
- const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null,heartbeatTimer:null,lastPongAt:0,remoteCapabilities:[],health:'connecting',released:false};
+ const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null,heartbeatTimer:null,lastPongAt:0,remoteCapabilities:[],health:'connecting',released:false,suppressAutoReconnect:!!options.suppressAutoReconnect};
  sessionByConnection.set(connection,session);sessions.set(key,session);
  if(!selectedSession)selectSession(session);else renderSessions();
  let opened=false;
@@ -99,10 +108,36 @@ function schedulePeerReconnect(){
 }
 function cancelTargetReconnect(target){const id=String(target);const timer=targetReconnectTimers.get(id);if(timer)clearTimeout(timer);targetReconnectTimers.delete(id);reconnectingTargets.delete(id);reconnectAttempts.delete(id);connectionCancelTokens.set(id,(connectionCancelTokens.get(id)||0)+1);connectionAttempts.delete(id);const pending=sessions.get(id);if(pending){try{pending.connection.close();}catch{}releaseConnection(pending.connection,'Tentativa cancelada pelo usuário.');}}
 function scheduleTargetReconnect(target,delay=null){
- const id=String(target);if(!id||id===deviceInfo?.id||!autoReconnectPeers.has(id)||manuallyRemovedPeers.has(id)||!navigator.onLine||reconnectingTargets.has(id)||targetReconnectTimers.has(id))return;
- const attempt=reconnectAttempts.get(id)||0;const wait=delay===null?(reconnectBackoffMs[Math.min(attempt,reconnectBackoffMs.length-1)]):Math.max(250,delay);
- reconnectingTargets.add(id);log('debug','peer-session-reconnect-scheduled',{peer:id,attempt:attempt+1,delayMs:wait});
- const timer=setTimeout(async()=>{targetReconnectTimers.delete(id);reconnectingTargets.delete(id);if(!autoReconnectPeers.has(id)||manuallyRemovedPeers.has(id)||!navigator.onLine)return;const current=sessions.get(id);if(current?.connection?.open&&current.remoteDevice?.id===id&&current.lastHelloAckDeviceId===id&&(current.remoteCapabilities?.includes('heartbeat-v1')?Date.now()-(current.lastPongAt||0)<22000:current.health==='connected')){if(peer?.open)current.health='connected';reconnectAttempts.delete(id);return;}try{await connectToTarget(id,12000);reconnectAttempts.delete(id);log('info','peer-session-restored',{peer:id});}catch(e){const nextAttempt=attempt+1;reconnectAttempts.set(id,nextAttempt);const expected=/peer-unavailable|não foi possível|não concluiu|tempo limite|timeout/i.test(String(e.message||''));log(expected?'info':'warning','peer-session-reconnect-failed',{peer:id,attempt:nextAttempt,message:e.message,nextDelayMs:reconnectBackoffMs[Math.min(nextAttempt,reconnectBackoffMs.length-1)]});scheduleTargetReconnect(id);}},wait);targetReconnectTimers.set(id,timer);
+ const id=String(target);
+ if(!id||id===deviceInfo?.id||!autoReconnectPeers.has(id)||manuallyRemovedPeers.has(id)||!navigator.onLine||reconnectingTargets.has(id)||targetReconnectTimers.has(id))return;
+ const attempt=reconnectAttempts.get(id)||0;
+ const wait=delay===null?reconnectBackoffMs[Math.min(attempt,reconnectBackoffMs.length-1)]:Math.max(1000,delay);
+ reconnectingTargets.add(id);
+ log('debug','peer-session-reconnect-scheduled',{peer:id,attempt:attempt+1,delayMs:wait});
+ const timer=setTimeout(async()=>{
+  targetReconnectTimers.delete(id);
+  const finish=()=>reconnectingTargets.delete(id);
+  if(!autoReconnectPeers.has(id)||manuallyRemovedPeers.has(id)||!navigator.onLine){finish();return;}
+  const current=sessions.get(id);
+  if(current?.connection?.open&&current.remoteDevice?.id===id&&current.lastHelloAckDeviceId===id&&(current.remoteCapabilities?.includes('heartbeat-v1')?Date.now()-(current.lastPongAt||0)<22000:current.health==='connected')){
+   if(peer?.open)current.health='connected';
+   reconnectAttempts.delete(id);finish();return;
+  }
+  try{
+   await connectToTarget(id,12000);
+   reconnectAttempts.delete(id);
+   log('info','peer-session-restored',{peer:id});
+   finish();
+  }catch(e){
+   const nextAttempt=attempt+1;
+   reconnectAttempts.set(id,nextAttempt);
+   const expected=/peer-unavailable|não foi possível|não concluiu|tempo limite|timeout/i.test(String(e.message||''));
+   log(expected?'info':'warning','peer-session-reconnect-failed',{peer:id,attempt:nextAttempt,message:e.message,nextDelayMs:reconnectBackoffMs[Math.min(nextAttempt,reconnectBackoffMs.length-1)]});
+   finish();
+   scheduleTargetReconnect(id);
+  }
+ },wait);
+ targetReconnectTimers.set(id,timer);
 }
 async function waitForPeerOpen(timeout=45000,targetId=null,cancelToken=null){
  const started=Date.now();let nextAttempt=0;
@@ -115,8 +150,8 @@ async function connectToTargetInternal(target,timeout=45000){
  const id=String(target||'').trim();if(!id)throw new Error('Informe o código permanente do destino.');if(manuallyRemovedPeers.has(id))throw new Error('Este dispositivo foi removido. Use Conectar ou Reconectar para adicioná-lo novamente.');const cancelToken=connectionCancelTokens.get(id)||0;log('info','connection-attempt-started',{attemptId,targetPeerId:id,source:'automatic-or-user',timeoutMs:timeout});if(id===deviceInfo.id)throw new Error('Este é o código deste computador.');autoReconnectPeers.add(id);const rememberedName=settings?.deviceAliases?.[id]||(settings?.knownDevices||[]).find(item=>item.id===id)?.name||id;await rememberPeer(id,rememberedName,true).catch(e=>log('warning','remember-peer-failed',{peer:id,message:e.message}));assertConnectionNotCancelled(id,cancelToken);
  let current=sessions.get(id);
  if(current&&current.connection?.open&&current.remoteDevice?.id===id&&current.lastHelloAckDeviceId===id&&(current.remoteCapabilities?.includes('heartbeat-v1')?Date.now()-(current.lastPongAt||0)<22000:current.health==='connected')){if(peer?.open)current.health='connected';selectSession(current);return current;}
- if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.');try{stale.close();}catch{}}
- await waitForPeerOpen(45000,id,cancelToken);assertConnectionNotCancelled(id,cancelToken);current=attach(createOutgoingConnection(id));
+ if(current){const stale=current.connection;releaseConnection(stale,'Sessão antiga descartada antes de reconectar.',true);try{stale.close();}catch{}}
+ await waitForPeerOpen(45000,id,cancelToken);assertConnectionNotCancelled(id,cancelToken);current=attach(createOutgoingConnection(id),{suppressAutoReconnect:true});
  try{const found=await waitForRemote(id,timeout,current,cancelToken);assertConnectionNotCancelled(id,cancelToken);if(!found)throw new Error('O destino não concluiu a identificação dentro do prazo.');selectSession(found);await waitForHelloAck(id,12000,found,cancelToken);return found;}catch(error){const pending=sessions.get(id);if(pending===current){try{current.connection.close();}catch{}releaseConnection(current.connection,'A tentativa de conexão não foi confirmada; sessão descartada.');}else if(pending){log('warning','connection-attempt-kept-replacement',{peer:id,message:error.message,open:!!pending.connection?.open,identified:pending.remoteDevice?.id===id});}log('warning','connection-attempt-failed',{attemptId,targetPeerId:id,message:error.message,peerOpen:!!peer?.open});throw error;}
 }
 function connectToTarget(target,timeout=45000){const id=String(target||'').trim();if(!id)return Promise.reject(new Error('Informe o código permanente do destino.'));const pending=connectionAttempts.get(id);if(pending)return pending;let tracked;const operation=connectToTargetInternal(id,timeout);tracked=operation.finally(()=>{if(connectionAttempts.get(id)===tracked)connectionAttempts.delete(id);});connectionAttempts.set(id,tracked);return tracked;}
