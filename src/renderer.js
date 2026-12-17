@@ -60,7 +60,7 @@ async function init(){
   if(!watch.ok)log('warning','device-folder-watch-not-started',{reason:watch.reason||'unknown',results:watch.results||[]});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
-function releaseConnection(connection,reason='Conexão encerrada.') {
+function releaseConnection(connection,reason='Conexão encerrada.',suppressAutoReconnect=false) {
  const session=sessionFor(connection);if(!session||session.released)return;
  session.released=true;session.health='lost';clearTimeout(session.openTimer);clearTimeout(session.handshakeTimer);clearInterval(session.heartbeatTimer);
  const remoteId=session.remoteDevice?.id||connection.peer||null;
@@ -69,7 +69,7 @@ function releaseConnection(connection,reason='Conexão encerrada.') {
  session.transferIds.clear();if(sessions.get(String(connection.peer))===session)sessions.delete(String(connection.peer));
  if(selectedSession===session){const next=[...sessions.values()].find(x=>x.connection.open&&x.remoteDevice&&x.health!=='lost')||null;selectSession(next);}else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
  log('warning','connection-session-released',{peer:remoteId,reason});
- if(remoteId&&!session.suppressAutoReconnect&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId));
+ if(remoteId&&!suppressAutoReconnect&&!session.suppressAutoReconnect&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId));
 }
 function attach(connection,options={}){
  const key=String(connection.peer);if(manuallyRemovedPeers.has(key)){try{connection.close();}catch{}log('info','incoming-connection-rejected-forgotten-device',{peer:key});return null;}const existing=sessions.get(key);autoReconnectPeers.add(key);
