@@ -96,7 +96,7 @@ function monitorPeerConnection(connection){
    const snapshot=()=>({iceConnectionState:pc.iceConnectionState||null,connectionState:pc.connectionState||null,iceGatheringState:pc.iceGatheringState||null,signalingState:pc.signalingState||null});
    const record=event=>log(event==='iceconnectionstatechange'&&['failed','disconnected'].includes(pc.iceConnectionState)?'warning':'debug','webrtc-state-change',{peer:connection.peer,event,...snapshot()});
    for(const event of ['iceconnectionstatechange','connectionstatechange','icegatheringstatechange','signalingstatechange'])pc.addEventListener?.(event,()=>record(event));
-   pc.addEventListener?.('icecandidate',event=>{if(event.candidate){const candidate=event.candidate;const match=String(candidate.candidate||'').match(/\\btyp\\s+(host|srflx|relay|prflx)\\b/i);log('debug','webrtc-ice-candidate',{peer:connection.peer,candidateType:match?.[1]?.toLowerCase()||'unknown',protocol:candidate.protocol||null});}else log('debug','webrtc-ice-gathering-complete',{peer:connection.peer});});
+   pc.addEventListener?.('icecandidate',event=>{if(event.candidate){const candidate=event.candidate;const match=String(candidate.candidate||'').match(/\btyp\s+(host|srflx|relay|prflx)\b/i);log('debug','webrtc-ice-candidate',{peer:connection.peer,candidateType:match?.[1]?.toLowerCase()||'unknown',protocol:candidate.protocol||null});}else log('debug','webrtc-ice-gathering-complete',{peer:connection.peer});});
    pc.addEventListener?.('icecandidateerror',event=>log('warning','webrtc-ice-candidate-error',{peer:connection.peer,url:event.url||null,errorCode:event.errorCode||null,errorText:event.errorText||null}));
    log('info','webrtc-negotiation-observed',{peer:connection.peer,...snapshot()});
    return;
