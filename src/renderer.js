@@ -478,11 +478,25 @@ function renderSessions(){
  }
 }
 function renderTrusted(){const host=$('trustedList');if(!host)return;host.innerHTML='';(settings?.trustedDevices||[]).forEach(device=>{const item=document.createElement('div');item.className='setting';const label=document.createElement('b');label.textContent=device.name+' · '+device.id;const btn=document.createElement('button');btn.className='secondary';btn.textContent='Remover';btn.onclick=async()=>{settings.trustedDevices=await window.transferAPI.untrustDevice(device.id);renderTrusted();};item.append(label,btn);host.appendChild(item);});}
-async function populateSettings(){settings=await window.transferAPI.getSettings();$('receiveFolder').value=settings.receiveFolder||'';$('autoStart').checked=settings.autoStart!==false;$('themeMode').value=settings.theme||'system';applyTheme(settings.theme||'system');$('remoteDeviceLabel').textContent='Nenhum dispositivo selecionado';renderTrusted();renderSessions();}
+async function populateSettings(){settings=await window.transferAPI.getSettings();$('receiveFolder').value=settings.receiveFolder||'';$('autoStart').checked=settings.autoStart!==false;$('themeMode').value=settings.theme||'system';$('turnIceServers').value=settings.turnIceServersJson||'[]';applyTheme(settings.theme||'system');$('remoteDeviceLabel').textContent='Nenhum dispositivo selecionado';renderTrusted();renderSessions();}
 $('chooseReceiveFolder').onclick=async()=>{const folder=await window.transferAPI.pickFolder();if(folder){settings=await window.transferAPI.saveSettings({receiveFolder:folder});$('receiveFolder').value=folder;renderSessions();toast('Pasta padrão de recebimento atualizada.');}};
 $('autoStart').onchange=async()=>{settings=await window.transferAPI.saveSettings({autoStart:$('autoStart').checked});toast('Preferência de inicialização atualizada.');};
 function applyTheme(mode){const dark=mode==='dark'||(mode==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=dark?'dark':'light';}
 $('themeMode').onchange=async()=>{settings=await window.transferAPI.saveSettings({theme:$('themeMode').value});applyTheme(settings.theme);toast('Tema atualizado.');};
+$('saveTurnServers').onclick=async()=>{
+ try{
+  const raw=$('turnIceServers').value.trim()||'[]';const parsed=JSON.parse(raw);
+  if(!Array.isArray(parsed))throw new Error('A configuração deve ser uma lista JSON de servidores ICE.');
+  for(const item of parsed){
+   const urls=Array.isArray(item?.urls)?item.urls:[item?.urls];
+   if(!urls.length||!urls.some(url=>typeof url==='string'&&/^turns?:/i.test(url)))throw new Error('Cada entrada deve conter uma URL turn: ou turns:.');
+   if(typeof item.username!=='string'||!item.username||typeof item.credential!=='string'||!item.credential)throw new Error('Cada servidor TURN precisa de usuário e credencial.');
+  }
+  settings=await window.transferAPI.saveSettings({turnIceServersJson:JSON.stringify(parsed)});
+  $('turnIceServers').value=settings.turnIceServersJson;
+  toast('Servidores TURN salvos. Reinicie o TransferLab para aplicar.');
+ }catch(error){toast('Configuração TURN inválida: '+error.message);}
+};
 window.transferAPI.onNativeThemeChanged?.(dark=>{if((settings?.theme||'system')==='system')applyTheme(dark?'dark':'light');});
 document.querySelectorAll('.nav').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav').forEach(item=>item.classList.remove('active'));button.classList.add('active');document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('visible'));$('tab-'+button.dataset.tab).classList.add('visible');$('pageTitle').textContent=({transfer:'Enviar arquivos',devices:'Dispositivos',history:'Histórico',settings:'Configurações'})[button.dataset.tab];});
 init();
