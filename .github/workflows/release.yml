@@ -53,7 +53,7 @@ jobs:
             - Corrige a detecção de instaladores com e sem sufixo de arquitetura e publica o instalador com nome compatível com versões anteriores.
             - Publica manifesto SHA-256 para validar o instalador antes da instalação.
           files: |
-            release/TransferLab-Setup-0.4.3-x64.exe
+            release/TransferLab-Setup-0.4.3.exe
             release/SHA256SUMS.txt
           fail_on_unmatched_files: true
         env:
