@@ -126,10 +126,22 @@ async function getLatestRelease() {
   const raw = await requestBuffer('https://api.github.com/repos/LaboratorioPraia/TransferLab/releases/latest');
   const release = JSON.parse(raw.toString('utf8'));
   const releaseVersion = String(release.tag_name || '').replace(/^v/, '');
-  const assetNames = ['TransferLab-Setup-' + releaseVersion + '.exe', 'TransferLab-Setup-' + releaseVersion + '-x64.exe'];
-  const asset = (release.assets || []).find(item => assetNames.includes(item.name));
-  const checksum = (release.assets || []).find(item => item.name === 'SHA256SUMS.txt');
-  return { version: String(release.tag_name || '').replace(/^v/, ''), name: release.name || release.tag_name, notes: String(release.body || '').slice(0, 4000), url: release.html_url, assetUrl: asset?.browser_download_url || null, checksumUrl: checksum?.browser_download_url || null };
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const universalName = 'TransferLab-Setup-' + releaseVersion + '.exe';
+  const asset = assets.find(item => item.name === universalName)
+    || (process.arch === 'ia32'
+      ? assets.find(item => item.name === 'TransferLab-Setup-' + releaseVersion + '-x86.exe')
+      : assets.find(item => item.name === 'TransferLab-Setup-' + releaseVersion + '-x64.exe'));
+  const checksum = assets.find(item => item.name === 'SHA256SUMS.txt');
+  return {
+    version: releaseVersion,
+    name: release.name || release.tag_name,
+    notes: String(release.body || '').slice(0, 4000),
+    url: release.html_url,
+    assetName: asset?.name || null,
+    assetUrl: asset?.browser_download_url || null,
+    checksumUrl: checksum?.browser_download_url || null
+  };
 }
 async function readLogs() { try { return (await fs.promises.readFile(logFile(), 'utf8')).trim().split('\n').filter(Boolean).slice(-500).map(line => { try { return JSON.parse(line); } catch { return { raw: line }; } }); } catch { return []; } }
 async function migrateHistoryFromLogs() {
@@ -296,26 +308,33 @@ ipcMain.handle('check-for-updates', async () => {
     return { available: false, error: error.message, currentVersion: app.getVersion() };
   }
 });
-ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVersion) => {
+ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVersion, selectedAssetName) => {
   if (typeof assetUrl !== 'string' || !assetUrl.startsWith('https://github.com/')) throw new Error('Endereço de atualização inválido.');
-  const expectedName = 'TransferLab-Setup-' + String(expectedVersion || '').replace(/^v/, '') + '.exe';
+  if (typeof checksumUrl !== 'string' || !checksumUrl.startsWith('https://github.com/')) throw new Error('Manifesto SHA-256 inválido ou ausente.');
+  const version = String(expectedVersion || '').replace(/^v/, '');
+  const expectedName = String(selectedAssetName || '');
+  const allowedNames = ['TransferLab-Setup-' + version + '.exe', 'TransferLab-Setup-' + version + '-x64.exe', 'TransferLab-Setup-' + version + '-x86.exe'];
+  if (!allowedNames.includes(expectedName)) throw new Error('O nome do instalador selecionado não corresponde à versão consultada.');
+  if (process.arch === 'ia32' && expectedName.endsWith('-x64.exe')) throw new Error('O instalador x64 não é compatível com este Windows 32 bits.');
   const tempPath = path.join(app.getPath('temp'), expectedName);
   const buffer = await requestBuffer(assetUrl);
   if (buffer.length < 1024 * 1024 || buffer.subarray(0, 2).toString('ascii') !== 'MZ') throw new Error('O instalador baixado é inválido ou está incompleto.');
-  if (!checksumUrl) throw new Error('A atualização foi recusada porque não possui manifesto SHA-256.');
-  {
-    if (!checksumUrl.startsWith('https://github.com/')) throw new Error('Endereço de checksum inválido.');
-    const sums = (await requestBuffer(checksumUrl)).toString('utf8');
-    const line = sums.split(/\r?\n/).find(value => value.trim().endsWith(expectedName));
-    if (!line) throw new Error('Não foi encontrado o SHA-256 deste instalador.');
-    const expectedHash = line.trim().split(/\s+/)[0].toLowerCase();
-    const actualHash = crypto.createHash('sha256').update(buffer).digest('hex');
-    if (expectedHash !== actualHash) throw new Error('A verificação SHA-256 do instalador falhou.');
+  const sums = (await requestBuffer(checksumUrl)).toString('utf8').replace(/^\uFEFF/, '');
+  const line = sums.split(/\r?\n/).map(value => value.trim()).find(value => {
+    const match = value.match(/^([a-f0-9]{64})\s+\*?(.+?)\s*$/i);
+    return match && match[2] === expectedName;
+  });
+  if (!line) throw new Error('O manifesto SHA-256 não contém o nome exato do instalador selecionado: ' + expectedName);
+  const expectedHash = line.match(/^([a-f0-9]{64})/i)[1].toLowerCase();
+  const actualHash = crypto.createHash('sha256').update(buffer).digest('hex');
+  if (expectedHash !== actualHash) {
+    await appendLog({ level: 'error', event: 'update-sha256-mismatch', details: { version, assetName: expectedName, expectedHash, actualHash, downloadedBytes: buffer.length } });
+    throw new Error('A verificação SHA-256 falhou para ' + expectedName + '. O instalador foi descartado por segurança.');
   }
   await fs.promises.writeFile(tempPath, buffer);
   downloadedUpdatePath = tempPath;
-  await appendLog({ level: 'info', event: 'update-downloaded', details: { version: expectedVersion, size: buffer.length } });
-  return { ok: true, path: tempPath, size: buffer.length };
+  await appendLog({ level: 'info', event: 'update-downloaded', details: { version, assetName: expectedName, size: buffer.length, sha256: actualHash } });
+  return { ok: true, path: tempPath, size: buffer.length, assetName: expectedName, sha256: actualHash };
 });
 ipcMain.handle('install-update', async () => {
   if (!downloadedUpdatePath || !fs.existsSync(downloadedUpdatePath)) throw new Error('Baixe a atualização antes de instalar.');
