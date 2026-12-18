@@ -1,11 +1,20 @@
-// TransferLab 0.4.2: crossed-connection negotiation is resolved deterministically.
+// TransferLab 0.4.8: resilient ICE negotiation, delayed replacement handling and diagnostics.
 // TransferLab 0.4.2 CI: build with electron-builder publishing disabled; release uploads the installer separately.
 // PeerJS JSON serialization expands binary data to Base64. Keep each payload
 // comfortably below the DataChannel/PeerJS JSON message limit.
 const CHUNK = 8 * 1024;
 window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64-json', acknowledgedChunks: true };
-// PeerJS discontinued its free public TURN relay service in 2023. Keep explicit STUN discovery only; do not point clients at retired TURN endpoints. A managed or self-hosted TURN service must be configured with private credentials before enabling relay fallback.
-const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }], sdpSemantics: 'unified-plan' } };
+// Direct LAN ICE is always attempted first. Optional authenticated TURN entries are loaded from local settings.
+const BASE_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+function buildPeerOptions(){
+ let custom=[];
+ try{
+  const parsed=JSON.parse(settings?.turnIceServersJson||'[]');
+  if(Array.isArray(parsed))custom=parsed.filter(item=>item&&((typeof item.urls==='string'&&/^turns?:/i.test(item.urls))||(Array.isArray(item.urls)&&item.urls.some(url=>/^turns?:/i.test(url))))&&typeof item.username==='string'&&typeof item.credential==='string');
+ }catch(error){log('warning','turn-configuration-invalid',{message:error.message});}
+ log('info','ice-configuration-ready',{stunServers:BASE_ICE_SERVERS.length,turnServers:custom.length,relayFallbackConfigured:custom.length>0});
+ return {host:'0.peerjs.com',port:443,path:'/',secure:true,debug:1,config:{iceServers:[...BASE_ICE_SERVERS,...custom],sdpSemantics:'unified-plan',iceTransportPolicy:'all',iceCandidatePoolSize:4}};
+}
 let peer=null, conn=null, files=[], deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
 let transfers=0, reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
 const reconnectBackoffMs=[5000,15000,30000,60000,120000,300000];
@@ -44,7 +53,7 @@ async function init(){
   await renderHistory();
   await checkForUpdates(false);
   setInterval(()=>checkForUpdates(false),6*60*60*1000);
-  peer=new Peer(deviceInfo.id,PEER_OPTIONS);window.transferPeer=peer;
+  peer=new Peer(deviceInfo.id,buildPeerOptions());window.transferPeer=peer;
   peer.on('open',id=>{if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}peerReconnectDelay=2000;$('myId').textContent=id;$('connectionState').textContent='Disponível para conectar';for(const session of sessions.values())if(session.connection.open&&session.remoteCapabilities.includes('heartbeat-v1')&&Date.now()-session.lastPongAt<22000)session.health='connected';renderSessions();setConnected(!!selectedSession?.connection?.open);log('info','peer-open',{peerId:id});for(const target of autoReconnectPeers)scheduleTargetReconnect(target,500);});
   peer.on('connection',connection=>{attach(connection);});
   peer.on('error',error=>{const type=String(error.type||'erro');const unavailable=type==='peer-unavailable';console.warn('[TransferLab PeerJS]',type,error.message||'');$('connectionState').textContent=unavailable?'Aguardando dispositivo conhecido':('Serviço de conexão: '+type);log(unavailable?'info':'warning','peerjs-error',{type,message:error.message||String(error),expectedBackgroundRetry:unavailable});if(['network','socket-error','server-error'].includes(type))schedulePeerReconnect();if(!unavailable&&['network','socket-error','server-error','invalid-id','server-error'].includes(type))toast('Serviço de conexão indisponível. O TransferLab continuará tentando em segundo plano.');});
@@ -74,7 +83,31 @@ function releaseConnection(connection,reason='Conexão encerrada.',scheduleRecon
  log('warning','connection-session-released',{peer:remoteId,reason});
  if(scheduleReconnect&&remoteId&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine&&!connectionAttempts.has(String(remoteId))&&!reconnectingTargets.has(String(remoteId)))scheduleTargetReconnect(String(remoteId),2500);
 }
+const monitoredPeerConnections=new WeakSet();
+function monitorPeerConnection(connection){
+ let attempts=0,timer=null,stopped=false;
+ const cleanup=()=>{stopped=true;if(timer)clearTimeout(timer);};
+ connection.on('close',cleanup);connection.on('error',cleanup);
+ const inspect=()=>{
+  if(stopped)return;
+  const pc=connection.peerConnection||connection._peerConnection;
+  if(pc&&!monitoredPeerConnections.has(pc)){
+   monitoredPeerConnections.add(pc);
+   const snapshot=()=>({iceConnectionState:pc.iceConnectionState||null,connectionState:pc.connectionState||null,iceGatheringState:pc.iceGatheringState||null,signalingState:pc.signalingState||null});
+   const record=event=>log(event==='iceconnectionstatechange'&&['failed','disconnected'].includes(pc.iceConnectionState)?'warning':'debug','webrtc-state-change',{peer:connection.peer,event,...snapshot()});
+   for(const event of ['iceconnectionstatechange','connectionstatechange','icegatheringstatechange','signalingstatechange'])pc.addEventListener?.(event,()=>record(event));
+   pc.addEventListener?.('icecandidate',event=>{if(event.candidate){const candidate=event.candidate;const match=String(candidate.candidate||'').match(/\\btyp\\s+(host|srflx|relay|prflx)\\b/i);log('debug','webrtc-ice-candidate',{peer:connection.peer,candidateType:match?.[1]?.toLowerCase()||'unknown',protocol:candidate.protocol||null});}else log('debug','webrtc-ice-gathering-complete',{peer:connection.peer});});
+   pc.addEventListener?.('icecandidateerror',event=>log('warning','webrtc-ice-candidate-error',{peer:connection.peer,url:event.url||null,errorCode:event.errorCode||null,errorText:event.errorText||null}));
+   log('info','webrtc-negotiation-observed',{peer:connection.peer,...snapshot()});
+   return;
+  }
+  if(++attempts<80)timer=setTimeout(inspect,100);
+  else log('warning','webrtc-peerconnection-not-exposed',{peer:connection.peer,attempts});
+ };
+ inspect();
+}
 function attach(connection){
+ monitorPeerConnection(connection);
  const key=String(connection.peer);if(manuallyRemovedPeers.has(key)){try{connection.close();}catch{}log('info','incoming-connection-rejected-forgotten-device',{peer:key});return null;}const existing=sessions.get(key);
  // Resolve crossed dials even while both DataConnections are still negotiating.
  // Waiting for .open here lets the second candidate overwrite the first and can
@@ -247,24 +280,26 @@ async function handleData(data,connection){
  if(data.type==='file-complete'){const expected=expectedSizes.get(data.id);expectedSizes.delete(data.id);resolvePending(pendingComplete,data.id,Number(data.size)===expected);return;}
 }
 async function waitForRemote(targetId,timeout=45000,initialSession=null,cancelToken=null){
- const id=String(targetId),started=Date.now();let closedSince=null,lastSession=null;
+ const id=String(targetId),started=Date.now();let lastSession=null,initialCloseLogged=false;
  while(Date.now()-started<timeout){
   assertConnectionNotCancelled(id,cancelToken);
   const session=sessions.get(id);
   if(session&&!session.released&&session.connection?.open&&session.remoteDevice?.id===id)return session;
-  if(session!==lastSession){lastSession=session;if(session)log('info','connection-candidate-changed',{peer:id,open:!!session.connection?.open,identified:session.remoteDevice?.id===id,health:session.health});}
-  const initialClosed=!!(initialSession&&(initialSession.released||!initialSession.connection?.open));
-  const hasReplacement=!!(session&&session!==initialSession&&!session.released);
-  const noLiveReplacement=!hasReplacement&&(!session||session===initialSession||session.released);
-  if(initialClosed&&noLiveReplacement){
-   if(closedSince===null)closedSince=Date.now();
-   // Simultaneous reconnects may close the first channel just before the winning inbound channel is attached.
-   if(Date.now()-closedSince>=6000)throw new Error('O primeiro canal foi encerrado. Nenhuma sessão substituta foi identificada após 6 segundos; verifique se o outro TransferLab está aberto e atualizado.');
-  }else closedSince=null;
+  if(session!==lastSession){
+   lastSession=session;
+   if(session)log('info','connection-candidate-changed',{peer:id,open:!!session.connection?.open,identified:session.remoteDevice?.id===id,health:session.health,isReplacement:session!==initialSession});
+  }
+  if(initialSession&&(initialSession.released||!initialSession.connection?.open)&&!initialCloseLogged){
+   initialCloseLogged=true;
+   log('warning','initial-connection-candidate-closed-waiting-for-replacement',{peer:id,elapsedMs:Date.now()-started,iceState:(initialSession.connection.peerConnection||initialSession.connection._peerConnection)?.iceConnectionState||null});
+  }
   await new Promise(resolve=>setTimeout(resolve,200));
  }
  assertConnectionNotCancelled(id,cancelToken);
- throw new Error('O destino não concluiu a identificação dentro do prazo. O TransferLab continuará tentando recuperar a conexão.');
+ const last=sessions.get(id);
+ const pc=last?.connection?.peerConnection||last?.connection?._peerConnection;
+ log('error','remote-identification-timeout',{peer:id,timeoutMs:timeout,initialCandidateClosed:!!(initialSession&&(initialSession.released||!initialSession.connection?.open)),replacementPresent:!!(last&&last!==initialSession&&!last.released),iceConnectionState:pc?.iceConnectionState||null,connectionState:pc?.connectionState||null,iceGatheringState:pc?.iceGatheringState||null});
+ throw new Error('O destino não concluiu a identificação em '+Math.round(timeout/1000)+' segundos. Verifique se o TransferLab está aberto nos dois computadores; o diagnóstico agora registra a negociação ICE completa.');
 }
 async function cancelTransferById(transferId){const id=String(transferId||'');if(!id)return;for(const session of sessions.values()){if(session.incoming?.id===id){const current=session.incoming;session.incoming=null;try{safeSend(session.connection,{type:'file-abort',protocol:4,id,reason:'cancelled-by-recipient'});safeSend(session.connection,{type:'file-reject',protocol:4,id,reason:'cancelled'});}catch{}await window.transferAPI.saveAbort(current.path);current.ui.pct.textContent='Cancelado';current.ui.meta.textContent=fmt(current.size)+' · Recebimento cancelado';await saveTransferHistory({direction:'receive',status:'failed',name:current.name,size:current.size,remoteDeviceId:session.remoteDevice?.id||null,error:'Cancelado pelo usuário no computador receptor.',technical:'O arquivo parcial foi removido.'});window.transferAPI.transferDialog({transferId:id,direction:'receive',name:current.name,detail:fmt(current.size),percent:0,status:'Recebimento cancelado · parcial removido',failed:true}).catch(()=>{});return;}if(session.transferIds.has(id)){cancelledTransfers.add(id);try{safeSend(session.connection,{type:'file-abort',protocol:4,id,reason:'cancelled-by-sender'});}catch{}resolvePending(pendingAccept,id,false);resolvePending(pendingComplete,id,false);for(const [key] of pendingChunk)if(key.startsWith(id+':'))resolvePending(pendingChunk,key,false);return;}}}
 window.transferAPI.onTransferCancel(id=>{cancelTransferById(id).catch(e=>log('error','transfer-cancel-failed',{id,message:e.message}));});
