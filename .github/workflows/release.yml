@@ -1,4 +1,4 @@
-name: Build and publish TransferLab 0.4.2
+name: Build and publish TransferLab 0.4.3
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - "package.json"
       - "src/renderer.js"
+      - "src/main.js"
       - "src/index.html"
       - "README.md"
       - ".github/workflows/release.yml"
@@ -35,24 +36,24 @@ jobs:
       - name: Generate SHA-256 manifest
         shell: pwsh
         run: |
-          $installer = Get-Item "release/TransferLab-Setup-0.4.2-x64.exe"
+          $installer = Get-Item "release/TransferLab-Setup-0.4.3.exe"
           $hash = Get-FileHash -Path $installer.FullName -Algorithm SHA256
           "$($hash.Hash.ToLower())  $($installer.Name)" | Set-Content -Path "release/SHA256SUMS.txt" -Encoding ascii
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.2
-          name: TransferLab 0.4.2
+          tag_name: v0.4.3
+          name: TransferLab 0.4.3
           body: |
-            TransferLab 0.4.2
+            TransferLab 0.4.3
 
             - Corrige a negociação simultânea de conexões e evita ciclos de reconexão concorrentes.
             - Mantém STUN; TURN exige serviço ativo e credenciais próprias, pois o TURN público gratuito do PeerJS foi descontinuado.
-            - Corrige o nome do instalador para o atualizador automático.
+            - Corrige a detecção de instaladores com e sem sufixo de arquitetura e publica o instalador com nome compatível com versões anteriores.
             - Publica manifesto SHA-256 para validar o instalador antes da instalação.
           files: |
-            release/TransferLab-Setup-0.4.2-x64.exe
+            release/TransferLab-Setup-0.4.3-x64.exe
             release/SHA256SUMS.txt
           fail_on_unmatched_files: true
         env:
