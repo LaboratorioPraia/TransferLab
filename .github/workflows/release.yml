@@ -35,7 +35,7 @@ jobs:
       - name: Generate SHA-256 manifest
         shell: pwsh
         run: |
-          $installer = Get-Item "release/TransferLab-Setup-0.4.2.exe"
+          $installer = Get-Item "release/TransferLab-Setup-0.4.2-x64.exe"
           $hash = Get-FileHash -Path $installer.FullName -Algorithm SHA256
           "$($hash.Hash.ToLower())  $($installer.Name)" | Set-Content -Path "release/SHA256SUMS.txt" -Encoding ascii
 
@@ -52,7 +52,7 @@ jobs:
             - Corrige o nome do instalador para o atualizador automático.
             - Publica manifesto SHA-256 para validar o instalador antes da instalação.
           files: |
-            release/TransferLab-Setup-0.4.2.exe
+            release/TransferLab-Setup-0.4.2-x64.exe
             release/SHA256SUMS.txt
           fail_on_unmatched_files: true
         env:
