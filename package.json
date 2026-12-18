@@ -1,6 +1,6 @@
 {
   "name": "transferlab",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Transferência contínua de arquivos entre dispositivos",
   "main": "src/main.js",
   "author": "TransferLab",
@@ -33,7 +33,7 @@
       "target": [
         "nsis"
       ],
-      "artifactName": "TransferLab-Setup-${version}-${arch}.${ext}"
+      "artifactName": "TransferLab-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
