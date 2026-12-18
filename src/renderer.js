@@ -2,7 +2,8 @@
 // comfortably below the DataChannel/PeerJS JSON message limit.
 const CHUNK = 8 * 1024;
 window.transferProtocolInfo = { version: 4, chunkBytes: CHUNK, encoding: 'base64-json', acknowledgedChunks: true };
-const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [ { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }, { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' } ], sdpSemantics: 'unified-plan' } };
+// PeerJS discontinued its free public TURN relay service in 2023. Keep explicit STUN discovery only; do not point clients at retired TURN endpoints. A managed or self-hosted TURN service must be configured with private credentials before enabling relay fallback.
+const PEER_OPTIONS = { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }], sdpSemantics: 'unified-plan' } };
 let peer=null, conn=null, files=[], deviceInfo=null, settings=null, remoteDevice=null, remoteAuthenticated=false;
 let transfers=0, reconnectTimer=null, peerReconnectDelay=2000, selectedSession=null;
 const reconnectBackoffMs=[5000,15000,30000,60000,120000,300000];
@@ -60,7 +61,7 @@ async function init(){
   if(!watch.ok)log('warning','device-folder-watch-not-started',{reason:watch.reason||'unknown',results:watch.results||[]});
  }catch(e){console.error(e);$('connectionState').textContent='Falha ao iniciar aplicativo';toast('Não foi possível iniciar: '+e.message);log('error','startup-failed',{message:e.message,stack:e.stack});}
 }
-function releaseConnection(connection,reason='Conexão encerrada.') {
+function releaseConnection(connection,reason='Conexão encerrada.',scheduleReconnect=true) {
  const session=sessionFor(connection);if(!session||session.released)return;
  session.released=true;session.health='lost';clearTimeout(session.openTimer);clearTimeout(session.handshakeTimer);clearInterval(session.heartbeatTimer);
  const remoteId=session.remoteDevice?.id||connection.peer||null;
@@ -69,16 +70,25 @@ function releaseConnection(connection,reason='Conexão encerrada.') {
  session.transferIds.clear();if(sessions.get(String(connection.peer))===session)sessions.delete(String(connection.peer));
  if(selectedSession===session){const next=[...sessions.values()].find(x=>x.connection.open&&x.remoteDevice&&x.health!=='lost')||null;selectSession(next);}else{renderSessions();setConnected(!!selectedSession?.connection?.open);}
  log('warning','connection-session-released',{peer:remoteId,reason});
- if(remoteId&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId),2500);
+ if(scheduleReconnect&&remoteId&&autoReconnectPeers.has(String(remoteId))&&navigator.onLine)scheduleTargetReconnect(String(remoteId),2500);
 }
 function attach(connection){
  const key=String(connection.peer);if(manuallyRemovedPeers.has(key)){try{connection.close();}catch{}log('info','incoming-connection-rejected-forgotten-device',{peer:key});return null;}const existing=sessions.get(key);autoReconnectPeers.add(key);
- if(existing&&existing.connection!==connection&&(existing.connection.open||existing.connection.opening)){
+ // Resolve crossed dials even while both DataConnections are still negotiating.
+ // Waiting for .open here lets the second candidate overwrite the first and can
+ // create a reconnect loop on both peers.
+ if(existing&&existing.connection!==connection&&!existing.released){
   const preferredInitiator=String(deviceInfo.id).localeCompare(String(connection.peer))<=0?String(deviceInfo.id):String(connection.peer);
-  const existingInitiator=String(existing.connection.__transferLabInitiatorId||existing.connection.metadata?.initiatorId||connection.peer);
+  const existingInitiator=String(existing.connection.__transferLabInitiatorId||existing.connection.metadata?.initiatorId||deviceInfo.id);
   const newInitiator=String(connection.__transferLabInitiatorId||connection.metadata?.initiatorId||connection.peer);
-  if(existingInitiator===preferredInitiator||newInitiator!==preferredInitiator){try{connection.close();}catch{}return existing;}
-  releaseConnection(existing.connection,'Sessão duplicada substituída pela conexão iniciada pelo dispositivo prioritário.');try{existing.connection.close();}catch{}
+  if(existingInitiator===preferredInitiator||newInitiator!==preferredInitiator){
+   try{connection.close();}catch{}
+   log('info','connection-candidate-kept-existing',{peer:key,preferredInitiator,existingInitiator,newInitiator,existingOpen:!!existing.connection.open});
+   return existing;
+  }
+  releaseConnection(existing.connection,'Sessão duplicada substituída pela conexão iniciada pelo dispositivo prioritário.',false);
+  try{existing.connection.close();}catch{}
+  log('info','connection-candidate-replaced',{peer:key,preferredInitiator,existingInitiator,newInitiator});
  }
  const session={connection,remoteDevice:null,authenticated:false,incoming:null,queue:Promise.resolve(),transferIds:new Set(),lastHelloAckDeviceId:null,openTimer:null,handshakeTimer:null,heartbeatTimer:null,lastPongAt:0,remoteCapabilities:[],health:'connecting',released:false};
  sessionByConnection.set(connection,session);sessions.set(key,session);
