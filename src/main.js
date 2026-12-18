@@ -131,7 +131,7 @@ async function getLatestRelease() {
   const asset = assets.find(item => item.name === universalName)
     || (process.arch === 'ia32'
       ? assets.find(item => item.name === 'TransferLab-Setup-' + releaseVersion + '-x86.exe')
-      : assets.find(item => item.name === 'TransferLab-Setup-' + releaseVersion + '-x64.exe');
+      : assets.find(item => item.name === 'TransferLab-Setup-' + releaseVersion + '-x64.exe'));
   const checksum = assets.find(item => item.name === 'SHA256SUMS.txt');
   return {
     version: releaseVersion,
