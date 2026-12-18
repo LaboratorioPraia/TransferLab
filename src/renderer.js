@@ -1,3 +1,4 @@
+// TransferLab 0.4.2: crossed-connection negotiation is resolved deterministically.
 // PeerJS JSON serialization expands binary data to Base64. Keep each payload
 // comfortably below the DataChannel/PeerJS JSON message limit.
 const CHUNK = 8 * 1024;
