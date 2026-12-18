@@ -64,9 +64,11 @@ jobs:
       - name: Normalize installer filename
         shell: pwsh
         run: |
-          $file = Get-ChildItem release -Filter "TransferLab-Setup-0.4.5*.exe" | Where-Object { $_.Name -notlike "*.__uninstaller.exe" } | Select-Object -First 1
-          if (-not $file) { throw "TransferLab 0.4.5 installer not found for ${{ matrix.arch }}" }
-          $target = "release/TransferLab-Setup-0.4.5-${{ matrix.arch }}.exe"
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $file = Get-ChildItem release -Filter "TransferLab-Setup-$version.exe" | Select-Object -First 1
+          if (-not $file) { throw "TransferLab $version installer not found for ${{ matrix.arch }}" }
+          $target = "release/TransferLab-Setup-$version-${{ matrix.arch }}.exe"
           Move-Item $file.FullName $target -Force
       - name: Upload architecture installer
         uses: actions/upload-artifact@v4
