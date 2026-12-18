@@ -75,7 +75,7 @@ jobs:
       - name: Normalize installer name
         shell: pwsh
         run: |
-          $file = Get-ChildItem release -Filter "TransferLab-Setup-0.4.5-*.exe" | Where-Object { $_.Name -notlike "*.__uninstaller.exe" } | Select-Object -First 1
+          $file = Get-ChildItem release -Filter "TransferLab-Setup-0.4.5.exe" | Where-Object { $_.Name -notlike "*.__uninstaller.exe" } | Select-Object -First 1
           if (-not $file) { throw "Installer not found" }
           $targetName = "TransferLab-Setup-0.4.5-${{ matrix.arch }}.exe"
           if ($file.Name -ne $targetName) { Rename-Item $file.FullName $targetName -Force }
