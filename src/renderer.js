@@ -340,7 +340,7 @@ async function handleUpdateButtonClick(){
   const choice=confirm('TransferLab '+result.version+' está disponível. Deseja baixar, validar e instalar agora? O histórico e as configurações serão preservados.');
   if(!choice)return;
   toast('Baixando o instalador oficial…');
-  const downloaded=await window.transferAPI.downloadUpdate(result.assetUrl,result.checksumUrl,result.version);
+  const downloaded=await window.transferAPI.downloadUpdate(result.assetUrl,result.checksumUrl,result.version,result.assetName);
   if(!downloaded?.ok)throw new Error('O download não foi confirmado.');
   toast('Integridade SHA-256 confirmada. Abrindo instalador…');
   const launched=await window.transferAPI.installUpdate();
