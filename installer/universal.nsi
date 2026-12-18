@@ -49,6 +49,7 @@ Section "Install TransferLab"
   ${If} $CleanInstallSelected == "1"
     DetailPrint "Preparando instalação limpa e encerrando o TransferLab..."
     nsExec::ExecToLog 'taskkill /F /IM TransferLab.exe'
+    RMDir /r "$APPDATA\TransferLab"
     System::Call 'Kernel32::SetEnvironmentVariableW(w "TRANSFERLAB_CLEAN_INSTALL", w "1")'
   ${EndIf}
   ${If} ${RunningX64}
