@@ -24,7 +24,7 @@ async function loadPermanentDeviceId() { const identityFiles=[identityPath(),ide
 const logFile = () => path.join(app.getPath('userData'), 'logs', 'transferlab.log');
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 let downloadedUpdatePath = null;
-const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], theme: 'system', receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
+const defaults = () => ({ deviceId: crypto.randomUUID(), trustedDevices: [], peerTokens: {}, deviceAliases: {}, deviceReceiveFolders: {}, deviceTransferRules: {}, knownDevices: [], blockedDevices: [], theme: 'system', turnIceServersJson: '[]', receiveFolder: path.join(os.homedir(), 'Downloads', 'TransferLab'), autoStart: true, settingsVersion: 5 });
 async function readConfig() {
   const permanentId = await loadPermanentDeviceId();
   try {
@@ -244,10 +244,19 @@ const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
   app.quit();
 } else {
+async function applyOptionalCleanInstall(){
+  if (process.env.TRANSFERLAB_CLEAN_INSTALL !== '1') return false;
+  const dataDirectory = app.getPath('userData');
+  await fs.promises.rm(dataDirectory, { recursive: true, force: true });
+  await fs.promises.mkdir(dataDirectory, { recursive: true });
+  delete process.env.TRANSFERLAB_CLEAN_INSTALL;
+  return true;
+}
 app.whenReady().then(async () => {
+  const cleanInstallPerformed = await applyOptionalCleanInstall();
   const cfg = await readConfig();
   nativeTheme.themeSource = ['system', 'light', 'dark'].includes(cfg.theme) ? cfg.theme : 'system';
-  await appendLog({ level: 'info', event: 'application-started', details: { theme: cfg.theme || 'system', platform: process.platform, arch: process.arch } });
+  await appendLog({ level: 'info', event: 'application-started', details: { theme: cfg.theme || 'system', platform: process.platform, arch: process.arch, cleanInstallPerformed } });
   await cleanupStalePartialFiles(cfg);
   await migrateHistoryFromLogs();
   app.setLoginItemSettings({ openAtLogin: cfg.autoStart !== false, args: ['--hidden'] });
@@ -364,7 +373,7 @@ ipcMain.handle('device-info', async () => { const c = await readConfig(); return
 ipcMain.handle('get-settings', async () => { const c = await readConfig(); return { ...c, trustedDevices: c.trustedDevices || [] }; });
 ipcMain.handle('save-settings', async (_e, patch) => {
   const allowed = {};
-  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices', 'theme']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
+  for (const key of ['receiveFolder', 'autoStart', 'deviceAliases', 'deviceReceiveFolders', 'deviceTransferRules', 'knownDevices', 'blockedDevices', 'theme', 'turnIceServersJson']) if (patch && Object.prototype.hasOwnProperty.call(patch, key)) allowed[key] = patch[key];
   if (allowed.theme && !['system', 'light', 'dark'].includes(allowed.theme)) throw new Error('Tema inválido.');
   const c = await writeConfig(allowed);
   app.setLoginItemSettings({ openAtLogin: c.autoStart !== false, args: ['--hidden'] });
