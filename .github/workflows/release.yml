@@ -48,8 +48,8 @@ jobs:
           body: |
             TransferLab 0.4.2
 
-            - Corrige a configuração ICE: inclui TURN de contingência oficial do ecossistema PeerJS.
-            - Preserva a conexão direta quando disponível e usa retransmissão TURN quando necessária.
+            - Corrige a negociação simultânea de conexões e evita ciclos de reconexão concorrentes.
+            - Mantém STUN; TURN exige serviço ativo e credenciais próprias, pois o TURN público gratuito do PeerJS foi descontinuado.
             - Corrige o nome do instalador para o atualizador automático.
             - Publica manifesto SHA-256 para validar o instalador antes da instalação.
           files: |
