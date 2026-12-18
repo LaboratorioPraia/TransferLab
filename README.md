@@ -1,4 +1,10 @@
-# TransferLab 0.5.0 — identidade protegida e gerenciamento de dispositivos
+# TransferLab 0.4.2 — conectividade WebRTC com TURN de contingência
+
+## Novidades 0.4.2
+- Restaura a configuração ICE padrão de conectividade do PeerJS, incluindo servidores TURN públicos de contingência nas regiões europeia e norte-americana. A conexão direta continua sendo preferida; o tráfego é retransmitido pelo TURN somente quando necessário.
+- Mantém os servidores STUN existentes e acrescenta `sdpSemantics: unified-plan` explicitamente.
+- Corrige o nome do instalador x64 para coincidir com o nome esperado pelo atualizador interno e com o manifesto SHA-256.
+- A publicação automatizada gera o instalador Windows x64 e o manifesto SHA-256.
 
 Esta versão adiciona persistência e backup separados para a identidade permanente, controles de reconexão e remoção de dispositivos, renomeação de dispositivos offline, maximizar/restaurar a janela e bloqueio de seleção acidental de texto. O cliente Android será desenvolvido como aplicativo nativo separado que compartilha o protocolo de transferência; não é um empacotamento Electron.
 
@@ -46,7 +52,7 @@ Aplicativo Windows para transferência de arquivos entre computadores usando Pee
 - Arquivos de dispositivos confiáveis podem ser recebidos automaticamente; dispositivos não confiáveis continuam exigindo confirmação do local de salvamento.
 
 ## Limitações de rede
-A sinalização usa o servidor público PeerJS e os arquivos trafegam diretamente pelo WebRTC. STUN auxilia a descoberta de rotas, mas não substitui TURN. Redes com NAT simétrico, firewall corporativo ou bloqueio UDP podem impedir uma conexão direta. Esta versão ainda não inclui servidor TURN próprio nem retransmissão de arquivos; portanto, não é correto prometer conexão em toda rede.
+A sinalização usa o servidor público PeerJS. Os arquivos trafegam diretamente pelo WebRTC sempre que possível; os servidores TURN públicos do PeerJS são usados como contingência quando a rota direta não funciona. O serviço TURN é externo, compartilhado e sem SLA próprio do TransferLab. Redes que bloqueiam também os servidores TURN, UDP ou a porta 3478 ainda podem impedir a conexão. Para ambientes corporativos restritivos, recomenda-se um TURN próprio com credenciais rotativas e transporte TCP/TLS. Portanto, não é correto prometer conexão em toda rede.
 
 ## Arquitetura x86/x64
 - Windows x64: Electron 35.1.5.
