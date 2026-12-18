@@ -109,7 +109,9 @@ function requestBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
     try { if (new URL(url).protocol !== 'https:') return reject(new Error('A atualização exige uma conexão HTTPS.')); } catch { return reject(new Error('Endereço de atualização inválido.')); }
     if (redirects > 5) return reject(new Error('Muitos redirecionamentos ao baixar a atualização.'));
-    https.get(url, { headers: { 'User-Agent': 'TransferLab-Updater', 'Accept': 'application/vnd.github+json' } }, response => {
+    const requestUrl = new URL(url);
+    const accept = requestUrl.hostname === 'api.github.com' ? 'application/vnd.github+json' : 'application/octet-stream';
+    https.get(url, { headers: { 'User-Agent': 'TransferLab-Updater', 'Accept': accept } }, response => {
       if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
         response.resume();
         return resolve(requestBuffer(response.headers.location, redirects + 1));
@@ -140,6 +142,7 @@ async function getLatestRelease() {
     url: release.html_url,
     assetName: asset?.name || null,
     assetUrl: asset?.browser_download_url || null,
+    assetDigest: asset?.digest || null,
     checksumUrl: checksum?.browser_download_url || null
   };
 }
@@ -308,7 +311,7 @@ ipcMain.handle('check-for-updates', async () => {
     return { available: false, error: error.message, currentVersion: app.getVersion() };
   }
 });
-ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVersion, selectedAssetName) => {
+ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVersion, selectedAssetName, releaseAssetDigest) => {
   if (typeof assetUrl !== 'string' || !assetUrl.startsWith('https://github.com/')) throw new Error('Endereço de atualização inválido.');
   if (typeof checksumUrl !== 'string' || !checksumUrl.startsWith('https://github.com/')) throw new Error('Manifesto SHA-256 inválido ou ausente.');
   const version = String(expectedVersion || '').replace(/^v/, '');
@@ -319,21 +322,28 @@ ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVers
   const tempPath = path.join(app.getPath('temp'), expectedName);
   const buffer = await requestBuffer(assetUrl);
   if (buffer.length < 1024 * 1024 || buffer.subarray(0, 2).toString('ascii') !== 'MZ') throw new Error('O instalador baixado é inválido ou está incompleto.');
-  const sums = (await requestBuffer(checksumUrl)).toString('utf8').replace(/^\uFEFF/, '');
-  const line = sums.split(/\r?\n/).map(value => value.trim()).find(value => {
-    const match = value.match(/^([a-f0-9]{64})\s+\*?(.+?)\s*$/i);
+  const sums = (await requestBuffer(checksumUrl)).toString('utf8').replace(/^\\uFEFF/, '');
+  const line = sums.split(/\\r?\\n/).map(value => value.trim()).find(value => {
+    const match = value.match(/^([a-f0-9]{64})\\s+\\*?(.+?)\\s*$/i);
     return match && match[2] === expectedName;
   });
-  if (!line) throw new Error('O manifesto SHA-256 não contém o nome exato do instalador selecionado: ' + expectedName);
-  const expectedHash = line.match(/^([a-f0-9]{64})/i)[1].toLowerCase();
+  const manifestHash = line ? line.match(/^([a-f0-9]{64})/i)[1].toLowerCase() : null;
+  const releaseHash = String(releaseAssetDigest || '').replace(/^sha256:/i, '').toLowerCase();
+  if (releaseHash && !/^[a-f0-9]{64}$/.test(releaseHash)) throw new Error('O GitHub informou um digest SHA-256 inválido para o instalador.');
+  if (manifestHash && releaseHash && manifestHash !== releaseHash) {
+    await appendLog({ level: 'error', event: 'update-checksum-sources-disagree', details: { version, assetName: expectedName, manifestHash, releaseHash } });
+    throw new Error('Os códigos SHA-256 publicados pelo GitHub e pelo manifesto não coincidem. A atualização foi bloqueada.');
+  }
+  const expectedHash = releaseHash || manifestHash;
+  if (!expectedHash) throw new Error('Não foi possível localizar o SHA-256 exato do instalador no manifesto ou nos metadados do GitHub.');
   const actualHash = crypto.createHash('sha256').update(buffer).digest('hex');
   if (expectedHash !== actualHash) {
-    await appendLog({ level: 'error', event: 'update-sha256-mismatch', details: { version, assetName: expectedName, expectedHash, actualHash, downloadedBytes: buffer.length } });
+    await appendLog({ level: 'error', event: 'update-sha256-mismatch', details: { version, assetName: expectedName, expectedHash, actualHash, manifestHash, releaseHash, downloadedBytes: buffer.length } });
     throw new Error('A verificação SHA-256 falhou para ' + expectedName + '. O instalador foi descartado por segurança.');
   }
   await fs.promises.writeFile(tempPath, buffer);
   downloadedUpdatePath = tempPath;
-  await appendLog({ level: 'info', event: 'update-downloaded', details: { version, assetName: expectedName, size: buffer.length, sha256: actualHash } });
+  await appendLog({ level: 'info', event: 'update-downloaded', details: { version, assetName: expectedName, size: buffer.length, sha256: actualHash, checksumSource: releaseHash ? 'github-release-digest' : 'sha256-manifest' } });
   return { ok: true, path: tempPath, size: buffer.length, assetName: expectedName, sha256: actualHash };
 });
 ipcMain.handle('install-update', async () => {
