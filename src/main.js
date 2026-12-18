@@ -322,9 +322,9 @@ ipcMain.handle('download-update', async (_e, assetUrl, checksumUrl, expectedVers
   const tempPath = path.join(app.getPath('temp'), expectedName);
   const buffer = await requestBuffer(assetUrl);
   if (buffer.length < 1024 * 1024 || buffer.subarray(0, 2).toString('ascii') !== 'MZ') throw new Error('O instalador baixado é inválido ou está incompleto.');
-  const sums = (await requestBuffer(checksumUrl)).toString('utf8').replace(/^\\uFEFF/, '');
-  const line = sums.split(/\\r?\\n/).map(value => value.trim()).find(value => {
-    const match = value.match(/^([a-f0-9]{64})\\s+\\*?(.+?)\\s*$/i);
+  const sums = (await requestBuffer(checksumUrl)).toString('utf8').replace(/^\uFEFF/, '');
+  const line = sums.split(/\r?\n/).map(value => value.trim()).find(value => {
+    const match = value.match(/^([a-f0-9]{64})\s+\*?(.+?)\s*$/i);
     return match && match[2] === expectedName;
   });
   const manifestHash = line ? line.match(/^([a-f0-9]{64})/i)[1].toLowerCase() : null;
