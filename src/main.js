@@ -125,7 +125,9 @@ function requestBuffer(url, redirects = 0) {
 async function getLatestRelease() {
   const raw = await requestBuffer('https://api.github.com/repos/LaboratorioPraia/TransferLab/releases/latest');
   const release = JSON.parse(raw.toString('utf8'));
-  const asset = (release.assets || []).find(item => item.name === 'TransferLab-Setup-' + String(release.tag_name || '').replace(/^v/, '') + '.exe');
+  const releaseVersion = String(release.tag_name || '').replace(/^v/, '');
+  const assetNames = ['TransferLab-Setup-' + releaseVersion + '.exe', 'TransferLab-Setup-' + releaseVersion + '-x64.exe'];
+  const asset = (release.assets || []).find(item => assetNames.includes(item.name));
   const checksum = (release.assets || []).find(item => item.name === 'SHA256SUMS.txt');
   return { version: String(release.tag_name || '').replace(/^v/, ''), name: release.name || release.tag_name, notes: String(release.body || '').slice(0, 4000), url: release.html_url, assetUrl: asset?.browser_download_url || null, checksumUrl: checksum?.browser_download_url || null };
 }
