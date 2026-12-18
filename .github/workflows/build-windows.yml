@@ -72,6 +72,8 @@ jobs:
           }
       - name: Build installer
         run: npm run dist -- --${{ matrix.flag }} --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Normalize installer name
         shell: pwsh
         run: |
