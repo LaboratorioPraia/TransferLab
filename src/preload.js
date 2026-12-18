@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('transferAPI', {
   historyMarkRetried: id => ipcRenderer.invoke('history-mark-retried', id),
   clearAppData: () => ipcRenderer.invoke('clear-app-data'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
-  downloadUpdate: (assetUrl, checksumUrl, version, assetName) => ipcRenderer.invoke('download-update', assetUrl, checksumUrl, version, assetName),
+  downloadUpdate: (assetUrl, checksumUrl, version, assetName, assetDigest) => ipcRenderer.invoke('download-update', assetUrl, checksumUrl, version, assetName, assetDigest),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   windowControl: action => ipcRenderer.invoke('window-control', action),
   onNativeThemeChanged: callback => { ipcRenderer.removeAllListeners('native-theme-updated'); ipcRenderer.on('native-theme-updated', (_event, dark) => callback(!!dark)); },
