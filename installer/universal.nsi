@@ -46,7 +46,7 @@ FunctionEnd
 Function CleanInstallOptionsLeave
   ${NSD_GetState} $CleanInstallCheckbox $CleanInstallSelected
   ${If} $CleanInstallSelected == ${BST_CHECKED}
-    MessageBox MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2 "Confirma a instalação limpa? O código deste computador será renovado e os vínculos antigos serão removidos. Arquivos recebidos e pastas de trabalho permanecerão intactos." IDYES clean_confirmed
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "Confirma a instalação limpa? O código deste computador será renovado e os vínculos antigos serão removidos. Arquivos recebidos e pastas de trabalho permanecerão intactos." IDYES clean_confirmed
     Abort
     clean_confirmed:
     StrCpy $CleanInstallSelected "1"
